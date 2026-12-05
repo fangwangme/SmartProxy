@@ -94,12 +94,10 @@ func (v *Validator) Validate(ctx context.Context, rows []domain.ValidationCandid
 	wait.Wait()
 
 	successesByTarget := make([]int, len(v.cfg.Targets))
-	completed := 0
 	for _, result := range results {
 		if result.ID == 0 {
 			continue
 		}
-		completed++
 		for _, target := range result.TargetResults {
 			if target.Tested && target.Success && target.Index < len(successesByTarget) {
 				successesByTarget[target.Index]++
@@ -118,10 +116,6 @@ func (v *Validator) Validate(ctx context.Context, rows []domain.ValidationCandid
 		QuorumHealthy:     healthyCount >= v.cfg.SuccessThreshold,
 		HealthyTargets:    healthyTargets,
 		SuccessesByTarget: successesByTarget,
-	}
-	if completed < len(rows) {
-		// A task without a verdict is recorded nowhere; its id stays zero and
-		// the manager drops it from both result lists.
 	}
 	return results, metadata
 }

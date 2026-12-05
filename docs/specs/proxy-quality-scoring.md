@@ -542,7 +542,8 @@ idempotent: running it on an empty database creates every table, and running
 it on an existing database applies the current release's added columns and
 indexes in place, preserving rows. There is no migration framework, no
 migration table and no migration history; the binary never changes the schema
-at startup.
+at startup, but it refuses to start when the required columns and tables are
+not already there.
 
 A change that cannot be applied in place is destructive. The CHANGELOG marks
 such a release, and upgrading it means dropping the database or its tables and
@@ -596,10 +597,12 @@ commits, the reserve is re-read and every pool is rebuilt from it, so a raised
 reload result reports the effective per-source overrides.
 A reload reads and validates the file and queries the database before taking
 any lock, then publishes configuration, sources, reserve and pools in one swap;
-there is no window in which a pool is empty. A fetch job whose URL, interval
-and default protocol did not change keeps its schedule and failure count, so a
-reload re-fetches only new or changed sources - v3.3.8 re-fetched every source
-with no backoff record on every reload.
+there is no window in which a pool is empty. A source added by a reload starts
+with fresh per-source scores - every servable proxy enters its pool at the
+prior - rather than inheriting another source's evidence. A fetch job whose URL,
+interval and default protocol did not change keeps its schedule and failure
+count, so a reload re-fetches only new or changed sources - v3.3.8 re-fetched
+every source with no backoff record on every reload.
 `smartproxy reload` is the management
 CLI trigger for this endpoint; it exits non-zero when the reload fails or the
 service does not answer.

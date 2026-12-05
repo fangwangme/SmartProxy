@@ -31,9 +31,12 @@ local time in RFC 3339 with seconds and UTC offset.
 | `POST /reload-sources`, `POST /backup-stats` | internal | |
 | `GET /get-proxy?source=`, `GET /get-premium-proxy` | external | response adds `handout_id` |
 | `POST /feedback` | external | accepts an optional `handout_id` (section 3) |
-| `GET /api/sources`, `GET /api/stats/daily`, `GET /api/stats/timeseries`, `GET /api/stats/overview` | external | `/api/sources` reads a cache and never answers 503 |
+| `GET /api/sources`, `GET /api/stats/daily`, `GET /api/stats/timeseries`, `GET /api/stats/overview` | external | `/api/sources` reads a cache and never answers 503; `timeseries` and `overview` rows add `ts`, the slot's RFC 3339 start |
 | `GET /api/status` | external | new, read-only: `version`, active, reserve and premium counts, `is_validating`, each source's outage-guard state, `unmatched_feedback_total` |
 | `GET /`, `GET /{path}` | external | dashboard files; a path that is not a regular file falls back to `index.html` |
+
+Every `GET` route also answers `HEAD`, as Flask did; any other method on a
+dashboard path is `405`, not `404`.
 
 **Access.** Internal routes answer only a loopback peer (IPv4, IPv6, and
 IPv4-mapped loopback) that sends none of the forwarding headers
@@ -242,9 +245,10 @@ its database target matches the production config's. The recipe is
 **Unchanged:** the HTTP routes, methods, status codes, and response fields;
 the feedback status protocol; the two-speed scoring formulas and defaults; the
 candidate pool, its strategies, the premium contract, and the outage guard's
-thresholds; the INI format and every existing key; the `scoring_version = 2`
-backup format, readable in both directions; the Prometheus metric names and
-labels that exist in v3.3.8; the CLI's command names.
+thresholds; the INI subset the deployments use and every existing key; the
+`scoring_version = 2` backup format, readable in both directions; the
+Prometheus metric names and labels that exist in v3.3.8; the CLI's command
+names.
 
 **Intentionally changed:**
 
@@ -260,7 +264,9 @@ labels that exist in v3.3.8; the CLI's command names.
 | Backup | every hour, indented, global-lock deep copy | every 5 minutes, compact, point-in-time copy |
 | Browsers | `Access-Control-Allow-Origin: *` everywhere | section 2 |
 | Shutdown | flush and backup while HTTP still runs; two backups on `stop` | section 6 |
-| Reload | re-fetches every source | keeps unchanged jobs' schedules |
+| Reload | re-fetches every source | keeps unchanged jobs' schedules; a new source starts at the prior instead of copying another source's scores |
+| INI parser | full ConfigParser dialect | sections, `key = value` / `key: value`, and full-line comments; continuation lines, `[DEFAULT]`, and `%(interpolation)` are rejected at load with a line number |
+| Schema check | none; queries failed later | startup refuses a database without the v3.3.9 columns and tables, naming `config/database_setup.sql` |
 | Defaults | code and example disagreed on four keys | example values are the defaults; `validation_workers` 200, `validation_supplement_threshold` 500 |
 | Launcher | 434-line shell script | built-in CLI |
 

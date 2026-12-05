@@ -395,3 +395,93 @@ func TestPublishPremiumKeepsThePremiumListInTheSnapshot(t *testing.T) {
 		t.Fatalf("snapshot premium = %+v", snapshot)
 	}
 }
+
+func TestTruncationKeepsAStatWithAnOpenLease(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	params := testParams()
+	// One retained stat per source makes the trim run after the second sync.
+	params.MaxPoolSize = 1
+	params.StatsMultiplier = 1
+	store := New(params, logger, testBuilder, routing.Draw)
+	clock := 1_000_000.0
+	store.SetClock(func() float64 { return clock })
+
+	leased := "http://192.0.2.210:8080"
+	other := "http://192.0.2.211:8080"
+	store.ApplySync(map[string]struct{}{leased: {}}, nil, clock)
+	handout := store.Handout("source1")
+	if handout == nil || handout.Proxy != leased {
+		t.Fatalf("handout = %+v, want %s", handout, leased)
+	}
+	// Drop the proxy from the servable sets; only its outstanding lease keeps
+	// the stat alive through the trim.
+	store.ApplySync(map[string]struct{}{other: {}}, nil, clock)
+	if _, ok := statOf(store, "source1", leased); !ok {
+		t.Fatal("truncation evicted the stat of an outstanding handout")
+	}
+	result := store.ProcessFeedback("source1", leased, 100, nil, "", handout.HandoutID)
+	if result.Outcome != FeedbackAccepted {
+		t.Fatalf("feedback outcome = %v, want accepted", result.Outcome)
+	}
+	stat, ok := statOf(store, "source1", leased)
+	if !ok || stat.SuccessCount != 1 {
+		t.Fatalf("stat = %+v, want one scored success", stat)
+	}
+}
+
+func TestReloadDropsLeasesOfRemovedSources(t *testing.T) {
+	store, clock := testStore(t)
+	proxy := "http://192.0.2.212:8080"
+	store.ApplySync(map[string]struct{}{proxy: {}}, nil, *clock)
+	handout := store.Handout("source1")
+	if handout == nil {
+		t.Fatal("expected a handout")
+	}
+
+	params := testParams()
+	params.PredefinedSources = []string{"source2"}
+	params.DefaultSource = "source2"
+	store.ApplyReload(params, nil, *clock)
+
+	store.mu.Lock()
+	leases := len(store.leases)
+	store.mu.Unlock()
+	if leases != 0 {
+		t.Fatalf("leases after removing their source = %d, want 0", leases)
+	}
+	// source1 is normalized to the default source2; the removed lease is
+	// unknown, not a mismatch against a source that no longer exists.
+	result := store.ProcessFeedback("source1", proxy, 100, nil, "", handout.HandoutID)
+	if result.Outcome != FeedbackAccepted {
+		t.Fatalf("feedback outcome = %v, want accepted as a first report", result.Outcome)
+	}
+	if counters := store.Counters(); counters.Mismatch != 0 || counters.Unmatched != 1 {
+		t.Fatalf("mismatch=%d unmatched=%d, want 0/1", counters.Mismatch, counters.Unmatched)
+	}
+}
+
+func TestDedupRingStaysBoundedWhenIdsExpire(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	params := testParams()
+	params.DedupCap = 4
+	store := New(params, logger, testBuilder, routing.Draw)
+	now := 1_000_000.0
+
+	store.mu.Lock()
+	for index := 0; index < params.DedupCap; index++ {
+		store.addDedupLocked(fmt.Sprintf("id-%d", index), now)
+	}
+	store.mu.Unlock()
+
+	now += params.DedupTTL.Seconds() + 1
+	store.mu.Lock()
+	if store.isDuplicateLocked("id-0", now) {
+		t.Fatal("an id past its TTL was reported as a duplicate")
+	}
+	store.addDedupLocked("new-id", now)
+	ring, entries := len(store.dedupRing), len(store.dedup)
+	store.mu.Unlock()
+	if ring > params.DedupCap || entries > params.DedupCap {
+		t.Fatalf("dedup ring/map = %d/%d, want at most %d", ring, entries, params.DedupCap)
+	}
+}

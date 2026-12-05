@@ -276,7 +276,7 @@ func (d *DB) CommitValidationFailures(ctx context.Context, batchStart time.Time,
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	queryCtx, cancel := d.query(ctx)
 	defer cancel()
-	err := d.exec(queryCtx, "commit_validation_successes", `
+	err := d.exec(queryCtx, "commit_validation_failures", `
 		UPDATE proxies AS p SET
 		    validation_attempts_in_window = CASE
 		        WHEN p.window_start_time IS NULL

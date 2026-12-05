@@ -315,8 +315,10 @@ func (s *Store) truncateLocked(source string, pool map[string]*domain.ProxyStat)
 	}
 	live := make([]string, 0, len(pool))
 	dead := make([]string, 0, len(pool))
-	for proxy := range pool {
-		if _, ok := servable[proxy]; ok {
+	for proxy, stat := range pool {
+		// An outstanding handout is a promise: its report must still find the
+		// stat it is about to score. The timeout bounds how long it is kept.
+		if _, ok := servable[proxy]; ok || hasOpenLease(stat) {
 			live = append(live, proxy)
 		} else {
 			dead = append(dead, proxy)
@@ -352,6 +354,15 @@ func feedbackTS(stat *domain.ProxyStat) float64 {
 		return 0
 	}
 	return *stat.LastFeedbackTS
+}
+
+func hasOpenLease(stat *domain.ProxyStat) bool {
+	for _, lease := range stat.Leases {
+		if !lease.Closed {
+			return true
+		}
+	}
+	return false
 }
 
 // Handout draws one proxy for a source and records its lease. It returns nil
@@ -576,6 +587,16 @@ func (s *Store) ApplyReload(p Params, reserve []string, now float64) domain.Snap
 	for source := range s.stats {
 		if _, ok := keep[source]; ok {
 			continue
+		}
+		// The source is gone; its outstanding handout ids can never be
+		// reported again. Drop them with the stats instead of leaving the
+		// lease map to grow for the life of the process.
+		for _, stat := range s.stats[source] {
+			for _, lease := range stat.Leases {
+				if !lease.Closed {
+					delete(s.leases, lease.ID)
+				}
+			}
 		}
 		delete(s.stats, source)
 		delete(s.guards, source)

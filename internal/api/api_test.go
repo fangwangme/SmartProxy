@@ -209,6 +209,26 @@ func TestExternalAccessUsesAllowedIPsAndTrustedProxyChain(t *testing.T) {
 	}
 }
 
+func TestGetRoutesAnswerHead(t *testing.T) {
+	server, _ := testServer(t)
+	for _, path := range []string{"/live", "/api/sources", "/api/status"} {
+		if got := request(server, http.MethodHead, path, "127.0.0.1:1", "", nil).Code; got != http.StatusOK {
+			t.Fatalf("HEAD %s = %d, want 200", path, got)
+		}
+	}
+}
+
+func TestFrontendRejectsUnsupportedMethods(t *testing.T) {
+	server, _ := testServer(t)
+	response := request(server, http.MethodPost, "/some/page", "127.0.0.1:1", "", nil)
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST frontend path = %d, want 405", response.Code)
+	}
+	if got := response.Header().Get("Allow"); got != "GET, HEAD" {
+		t.Fatalf("Allow = %q, want GET, HEAD", got)
+	}
+}
+
 func TestFeedbackWireContract(t *testing.T) {
 	server, store := testServer(t)
 	proxy := "http://192.0.2.20:8080"

@@ -77,6 +77,18 @@ func New(ctx context.Context, root, configPath, restoreMode string, logger *slog
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
+	// The queries below assume the v3.3.9 schema. Failing here, with the fix
+	// in the message, is better than starting and having every fetch and
+	// validation cycle fail against a v3.3.8 table.
+	schema, err := db.CheckSchema(ctx)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("check database schema: %w", err)
+	}
+	if !schema {
+		db.Close()
+		return nil, errors.New("database schema is missing the v3.3.9 tables or columns; run config/database_setup.sql once against this database")
+	}
 	backupPath := cfg.Backup.Path
 	if restoreMode == "no-restore" {
 		backupPath = config.NoRestorePath(backupPath)

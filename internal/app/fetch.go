@@ -40,17 +40,16 @@ func (m *App) runFetch(ctx context.Context, job *fetchJob) {
 	}
 
 	m.jobsMu.Lock()
-	hadFailures := job.failureCount > 0
 	job.failureCount = 0
 	job.nextRun = time.Now().Add(interval)
 	m.jobsMu.Unlock()
-	if hadFailures {
-		clearCtx, cancel := context.WithTimeout(ctx, m.Config().Database.QueryTimeout)
-		if err := m.db.ClearSourceBackoff(clearCtx, job.Name); err != nil {
-			m.logger.Warn("could not clear proxy-source backoff state", "source", job.Name, "error", err)
-		}
-		cancel()
+	// Clear unconditionally: if a previous success could not reach the
+	// database, the stale row must not delay the first fetch after a restart.
+	clearCtx, cancel := context.WithTimeout(ctx, m.Config().Database.QueryTimeout)
+	if err := m.db.ClearSourceBackoff(clearCtx, job.Name); err != nil {
+		m.logger.Warn("could not clear proxy-source backoff state", "source", job.Name, "error", err)
 	}
+	cancel()
 
 	if committed > 0 {
 		// "Serves from the first fetch onward" is the fetch that commits, not

@@ -75,8 +75,9 @@ working directory; set `SMARTPROXY_ROOT` if you move it outside the checkout.
 It is idempotent and incremental: run it on an empty database to create the
 schema, or on an existing database to apply the current release's added columns
 and indexes in place, keeping the data. There is no migration table and the
-binary never changes the schema. Only a release whose CHANGELOG marks the
-change as destructive requires dropping the database (or `dropdb`/`createdb`)
+binary never changes the schema; it refuses to start when the required columns
+or tables are missing and names this file. Only a release whose CHANGELOG marks
+the change as destructive requires dropping the database (or `dropdb`/`createdb`)
 and running the file again; then stored proxies and minute statistics start
 over, while scores survive in the JSON backup.
 
@@ -267,7 +268,10 @@ checkout needs its own `bun run build`. Development: see
 ## Configuration
 
 Everything is in `config/config.ini`. `config/config.example.ini` is the
-reference: every key, its default, and a comment. The keys that matter most:
+reference: every key, its default, and a comment. The parser accepts sections,
+`key = value` or `key: value`, and full-line comments; continuation lines,
+`[DEFAULT]`, and `%(interpolation)` fail at load with a line number instead of
+being interpreted. The keys that matter most:
 
 **`[server]`**
 - `port` (6942) and `connection_limit` (1000): restart-only.

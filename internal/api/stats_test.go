@@ -107,6 +107,20 @@ func TestStatsRejectUnknownIntervals(t *testing.T) {
 	}
 }
 
+func TestStatsTreatMalformedIntervalAsTheDefault(t *testing.T) {
+	// v3.3.8 read interval with Flask's type=int, which falls back to 5 when
+	// the conversion fails instead of refusing the request.
+	server, _ := testServer(t)
+	for _, path := range []string{
+		"/api/stats/timeseries?source=default&date=" + statsDate + "&interval=abc",
+		"/api/stats/overview?date=" + statsDate + "&interval=abc",
+	} {
+		if got := request(server, http.MethodGet, path, "127.0.0.1:1", "", nil).Code; got != http.StatusOK {
+			t.Fatalf("%s = %d, want 200", path, got)
+		}
+	}
+}
+
 func TestStatsAcceptUnpaddedDates(t *testing.T) {
 	server, _ := testServer(t)
 	response := request(server, http.MethodGet, "/api/stats/timeseries?source=default&date=2026-8-31&interval=60", "127.0.0.1:1", "", nil)

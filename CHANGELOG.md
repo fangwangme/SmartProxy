@@ -34,6 +34,9 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   validation_connect_timeout_s`,
   `failed_backoff_max_hours`, `validation_tls_insecure_skip_verify`; `[fetcher]
   max_response_bytes`.
+- **Schema check at startup**: a database without the v3.3.9 columns and
+  tables is refused before the service serves, with the
+  `config/database_setup.sql` instruction in the error.
 
 ### Fixed
 
@@ -77,6 +80,16 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - A shutdown that races the initial listener setup no longer leaves the HTTP
   port bound after `Run` returns; `Run` waits for the server handle before it
   selects on the signal.
+- An outstanding handout keeps its stat through the retained-history trim, so
+  a late report is still scored; removing a source drops its outstanding lease
+  ids instead of retaining them for the life of the process.
+- The dedup ring is bounded even when ids expire, so a long uptime cannot grow
+  it without limit.
+- `/api/stats/*` treats a non-numeric `interval` as the v3.3.8 default of 5;
+  `HEAD` answers every `GET` route, and another method on a dashboard path is
+  `405`, not `404`.
+- The failed-proxy queue index declares the same `NULLS LAST` order as the
+  query; `doctor --no-restore` checks the isolated backup path.
 - `start` no longer signals a reused PID after its health check fails; it
   terminates the child only while the PID still belongs to this binary.
 

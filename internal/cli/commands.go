@@ -152,6 +152,9 @@ func doctor(root string, opts options, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "config: FAIL (%v)\n", err)
 		return 1
 	}
+	if opts.noRestore {
+		cfg.Backup.Path = config.NoRestorePath(cfg.Backup.Path)
+	}
 	fmt.Fprintln(stdout, "config: OK")
 	drift := cfg.CheckDrift(filepath.Join(root, "config", "config.example.ini"))
 	switch {

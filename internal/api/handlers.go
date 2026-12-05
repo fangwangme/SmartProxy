@@ -107,8 +107,7 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request, path s
 		}
 		s.handleOverview(writer, request)
 	default:
-		if !requireMethod(writer, request, http.MethodGet) && request.Method != http.MethodHead {
-			http.NotFound(writer, request)
+		if !requireMethod(writer, request, http.MethodGet) {
 			return
 		}
 		s.serveFrontend(writer, request)
@@ -116,10 +115,15 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request, path s
 }
 
 func requireMethod(writer http.ResponseWriter, request *http.Request, method string) bool {
-	if request.Method == method {
+	if request.Method == method || (method == http.MethodGet && request.Method == http.MethodHead) {
 		return true
 	}
-	writer.Header().Set("Allow", method)
+	allow := method
+	if method == http.MethodGet {
+		// Flask advertises HEAD alongside GET on a GET route.
+		allow = "GET, HEAD"
+	}
+	writer.Header().Set("Allow", allow)
 	writeError(writer, http.StatusMethodNotAllowed, "Method not allowed.")
 	return false
 }

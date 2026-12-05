@@ -309,7 +309,14 @@ func (s *Store) isDuplicateLocked(id string, now float64) bool {
 
 func (s *Store) addDedupLocked(id string, now float64) {
 	ttl := s.p.DedupTTL.Seconds()
-	for len(s.dedup) >= s.p.DedupCap && len(s.dedupRing) > 0 {
+	limit := s.p.DedupCap
+	if limit < 1 {
+		limit = 1
+	}
+	// Bound the ring, not just the map: an id deleted by TTL still sits in
+	// the ring until its turn comes, so counting only the map let the ring
+	// grow without limit over a long uptime.
+	for len(s.dedupRing) >= limit {
 		oldest := s.dedupRing[0]
 		s.dedupRing = s.dedupRing[1:]
 		closedAt, ok := s.dedup[oldest]

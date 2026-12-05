@@ -4,6 +4,8 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/fangwangme/SmartProxy/internal/domain"
@@ -45,15 +47,12 @@ func parseInterval(raw string) (int, bool) {
 	if raw == "" {
 		return 5, true
 	}
-	value := 0
-	for _, char := range raw {
-		if char < '0' || char > '9' {
-			return 0, false
-		}
-		value = value*10 + int(char-'0')
-		if value > 60 {
-			break
-		}
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		// v3.3.8 read this with Flask's `type=int`, which substitutes the
+		// default when the conversion fails. Keep that for malformed input;
+		// a numeric value outside the set is still a 400.
+		return 5, true
 	}
 	if !validIntervals[value] {
 		return 0, false
