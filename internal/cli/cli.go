@@ -310,6 +310,15 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 	}
 	if !live {
 		fmt.Fprintf(stderr, "Failed to start SmartProxy. Check log: %s\n", stderrPath)
+		if processAlive(pid) {
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+			for i := 0; i < 20 && processAlive(pid); i++ {
+				time.Sleep(100 * time.Millisecond)
+			}
+			if processAlive(pid) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
 		_ = os.Remove(pidPath)
 		return 1
 	}

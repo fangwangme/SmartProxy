@@ -48,7 +48,10 @@ type APIStatus struct {
 func (s *Store) Status() APIStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	guards := make(map[string]GuardStatus, len(s.guards))
+	guards := make(map[string]GuardStatus, len(s.p.PredefinedSources))
+	for _, source := range s.p.PredefinedSources {
+		guards[source] = GuardStatus{}
+	}
 	for source, guard := range s.guards {
 		guards[source] = GuardStatus{Active: guard.active, PausedUpdates: guard.pausedUpdates}
 	}

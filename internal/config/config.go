@@ -496,14 +496,20 @@ func (c *Config) loadDatabase(r *reader) error {
 }
 
 func (c *Config) loadSources(r *reader) error {
-	c.Sources.Predefined = splitList(r.str("sources", "predefined_sources", "default"))
-	if len(c.Sources.Predefined) == 0 {
+	rawSources := splitList(r.str("sources", "predefined_sources", "default"))
+	if len(rawSources) == 0 {
 		return fmt.Errorf("[sources] predefined_sources must not be empty")
 	}
-	for _, source := range c.Sources.Predefined {
+	seenSources := map[string]bool{}
+	for _, source := range rawSources {
 		if len(source) > 50 {
 			return fmt.Errorf("[sources] source names must be at most 50 characters")
 		}
+		if seenSources[source] {
+			continue
+		}
+		seenSources[source] = true
+		c.Sources.Predefined = append(c.Sources.Predefined, source)
 	}
 	defaultSource := strings.TrimSpace(r.str("sources", "default_source", "default"))
 	if defaultSource == "" || len(defaultSource) > 50 {

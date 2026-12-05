@@ -673,7 +673,11 @@ func (d *DB) exec(ctx context.Context, operation, query string, args ...any) err
 		delay := time.Duration(float64(base) * math.Pow(2, float64(attempt)))
 		delay += time.Duration(rand.Float64() * float64(delay) * 0.25)
 		d.logger.Warn("retrying database mutation", "operation", operation, "attempt", attempt+1, "error", err)
-		time.Sleep(delay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
 	}
 	return nil
 }
@@ -695,7 +699,11 @@ func (d *DB) withRetry(ctx context.Context, operation string, callback func(cont
 		delay := time.Duration(float64(base) * math.Pow(2, float64(attempt)))
 		delay += time.Duration(rand.Float64() * float64(delay) * 0.25)
 		d.logger.Warn("retrying database mutation", "operation", operation, "attempt", attempt+1, "error", err)
-		time.Sleep(delay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
 	}
 	return nil
 }
