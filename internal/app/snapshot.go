@@ -34,6 +34,6 @@ func (a *App) logPools(message string, snapshot domain.Snapshot) {
 		draw := snapshot.Pools[source]
 		a.logger.Info(message,
 			"source", source, "visible", len(snapshot.Active)+len(snapshot.Reserve),
-			"ranked", len(draw.Ranked), "exploring", len(draw.Exploring))
+			"ranked", len(draw.Ranked), "exploring", len(draw.Exploring), "top_score", draw.TopScore)
 	}
 }

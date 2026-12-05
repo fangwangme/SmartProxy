@@ -326,11 +326,17 @@ func (s *Store) addDedupLocked(id string, now float64) {
 }
 
 func (s *Store) guardActiveLocked(source string) bool {
+	if !s.p.Outage.Enabled {
+		return false
+	}
 	guard := s.guards[source]
 	return guard != nil && guard.active
 }
 
 func (s *Store) guardArmedLocked(source string) bool {
+	if !s.p.Outage.Enabled {
+		return false
+	}
 	guard := s.guards[source]
 	return guard != nil && !guard.active && guard.previousWindowHealthy
 }

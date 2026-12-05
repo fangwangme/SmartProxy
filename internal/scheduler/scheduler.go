@@ -163,8 +163,8 @@ func (s *Scheduler) launchLocked(task *Task) {
 		task.running = false
 		again := task.pending
 		task.pending = false
-		if again {
-			task.next = time.Now().Add(task.Interval)
+		if again && !task.next.After(time.Now()) {
+			task.next = time.Now()
 			s.launchLocked(task)
 		}
 		s.mu.Unlock()

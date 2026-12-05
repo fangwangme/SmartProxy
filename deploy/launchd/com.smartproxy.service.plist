@@ -15,6 +15,10 @@
     </array>
     <key>WorkingDirectory</key>
     <string>PROJECT_DIR</string>
+    <key>StandardOutPath</key>
+    <string>PROJECT_DIR/.local/logs/smartproxy.stderr.log</string>
+    <key>StandardErrorPath</key>
+    <string>PROJECT_DIR/.local/logs/smartproxy.stderr.log</string>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>

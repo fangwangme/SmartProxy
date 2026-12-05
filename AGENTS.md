@@ -60,8 +60,9 @@ being a file (a worktree) rather than a directory.
     -f config/database_setup.sql
   ```
 
-  Stop it with `pg_ctl -D "$W/.local/pg/data" stop`. Re-running
-  `database_setup.sql` resets it. Integration tests read the connection from
+  Stop it with `pg_ctl -D "$W/.local/pg/data" stop`. `database_setup.sql` is
+  idempotent; to reset the data, drop and recreate the database explicitly.
+  Integration tests read the connection from
   `SMARTPROXY_TEST_DSN`, e.g.
   `host=$W/.local/pg/run port=55432 user=smartproxy_test dbname=smartproxy_test`.
 - **Config.** `.local/config.test.ini`, copied from `config/config.example.ini`

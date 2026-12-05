@@ -128,3 +128,57 @@ password = production_password
 		t.Fatalf("a different database target was refused: %v", err)
 	}
 }
+
+func TestParseINIAcceptsIndentedCommentsAndBlankLines(t *testing.T) {
+	ini, err := ParseINI([]byte("[server]\n  # indented comment\n\nport = 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port, _ := ini.Get("server", "port"); port != "1" {
+		t.Fatalf("port = %q, want 1", port)
+	}
+}
+
+func TestProductionTargetUsesTheDatabaseDefault(t *testing.T) {
+	main := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(main, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	production := "[database]\nhost = localhost\nport = 5432\n"
+	if err := os.WriteFile(filepath.Join(main, "config", "config.ini"), []byte(production), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+filepath.Join(main, ".git", "worktrees", "branch")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{TestVersion: true, Root: worktree}
+	cfg.Database.Host = "localhost"
+	cfg.Database.Port = 5432
+	cfg.Database.DBName = DefaultDBName
+	if err := cfg.CheckProductionTarget(); err == nil {
+		t.Fatal("expected the production database default to be refused")
+	}
+}
+
+func TestProductionTargetTreatsLoopbackAliasesAsEqual(t *testing.T) {
+	main := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(main, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	production := "[database]\nhost = localhost\nport = 5432\ndbname = proxy_db\n"
+	if err := os.WriteFile(filepath.Join(main, "config", "config.ini"), []byte(production), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+filepath.Join(main, ".git", "worktrees", "branch")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{TestVersion: true, Root: worktree}
+	cfg.Database.Host = "127.0.0.1"
+	cfg.Database.Port = 5432
+	cfg.Database.DBName = "proxy_db"
+	if err := cfg.CheckProductionTarget(); err == nil {
+		t.Fatal("expected the loopback alias of the production database to be refused")
+	}
+}

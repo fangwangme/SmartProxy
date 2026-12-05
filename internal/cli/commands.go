@@ -59,12 +59,12 @@ func logs(root string, opts options, stdout, stderr io.Writer) int {
 		case <-time.After(500 * time.Millisecond):
 		}
 		if day := time.Now().Format("2006-01-02"); day != currentDay {
-			currentDay = day
 			newPath := filepath.Join(logDir, cfg.Logging.BaseName+"_"+day+".log")
 			if reopened, err := os.Open(newPath); err == nil {
 				file.Close()
 				file = reopened
 				offset = 0
+				currentDay = day
 			}
 		}
 		if info, err := file.Stat(); err == nil && info.Size() > offset {
@@ -171,11 +171,13 @@ func doctor(root string, opts options, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "database: OK (reachable, schema present)")
 
+	exitCode := 0
 	dist := filepath.Join(root, ".local", "dist", "index.html")
 	if info, err := os.Stat(dist); err == nil && info.Mode().IsRegular() {
 		fmt.Fprintln(stdout, "dashboard build: OK")
 	} else {
 		fmt.Fprintln(stdout, "dashboard build: MISSING (cd dashboard && bun run build)")
+		exitCode = 1
 	}
 
 	if info, err := os.Stat(cfg.Backup.Path); err == nil {
@@ -197,11 +199,12 @@ func doctor(root string, opts options, stdout, stderr io.Writer) int {
 
 	if listener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Server.Port)); err != nil {
 		fmt.Fprintf(stdout, "port %d: IN USE\n", cfg.Server.Port)
+		exitCode = 1
 	} else {
 		listener.Close()
 		fmt.Fprintf(stdout, "port %d: available\n", cfg.Server.Port)
 	}
-	return 0
+	return exitCode
 }
 
 func fileSizeLabel(path string) string {

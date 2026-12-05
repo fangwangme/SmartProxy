@@ -75,11 +75,13 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 	pid := command.Process.Pid
 	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
 		fmt.Fprintln(stderr, err)
+		terminateChild(pid)
+		_ = os.Remove(pidPath)
 		return 1
 	}
 	url := fmt.Sprintf("http://localhost:%d", cfg.Server.Port)
 	live := false
-	for attempt := 0; attempt < 50; attempt++ {
+	for attempt := 0; attempt < 150; attempt++ {
 		if !processAlive(pid) {
 			break
 		}
@@ -91,15 +93,7 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 	}
 	if !live {
 		fmt.Fprintf(stderr, "Failed to start SmartProxy. Check log: %s\n", stderrPath)
-		if processAlive(pid) {
-			_ = syscall.Kill(pid, syscall.SIGTERM)
-			for i := 0; i < 20 && processAlive(pid); i++ {
-				time.Sleep(100 * time.Millisecond)
-			}
-			if processAlive(pid) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
-		}
+		terminateChild(pid)
 		_ = os.Remove(pidPath)
 		return 1
 	}
@@ -170,9 +164,13 @@ func status(root string, opts options, stdout, stderr io.Writer) int {
 		return 1
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-	if pid <= 0 || !processAlive(pid) || !ownedByBinary(pid) {
+	if pid <= 0 || !processAlive(pid) {
 		fmt.Fprintln(stdout, "SmartProxy is not running.")
 		_ = os.Remove(pidPath)
+		return 1
+	}
+	if !ownedByBinary(pid) {
+		fmt.Fprintln(stdout, "PID file refers to another process; not treating it as SmartProxy.")
 		return 1
 	}
 	logDir, _ := config.ResolvePath(root, cfg.Logging.Dir)
@@ -192,6 +190,19 @@ func status(root string, opts options, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func terminateChild(pid int) {
+	if !processAlive(pid) {
+		return
+	}
+	_ = syscall.Kill(pid, syscall.SIGTERM)
+	for i := 0; i < 20 && processAlive(pid); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if processAlive(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+}
+
 func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
@@ -205,6 +216,7 @@ func ownedByBinary(pid int) bool {
 	if runtime.GOOS == "linux" {
 		target, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 		if err == nil {
+			target = strings.TrimSuffix(target, " (deleted)")
 			target, _ = filepath.EvalSymlinks(target)
 			return target == executable
 		}

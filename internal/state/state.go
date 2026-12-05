@@ -471,8 +471,19 @@ func (s *Store) ApplyActiveDelta(successes, failures []string, now float64) doma
 		s.active[proxy] = struct{}{}
 		successSet[proxy] = struct{}{}
 	}
+	reserveSet := make(map[string]struct{}, len(s.reserve)+len(failures))
+	for _, proxy := range s.reserve {
+		reserveSet[proxy] = struct{}{}
+	}
 	for _, proxy := range failures {
 		delete(s.active, proxy)
+		// A failed check is a signal, not an admission test. Keep the row in
+		// the servable reserve until the batch-end sync rebuilds it from the
+		// database; removing it here would empty the pool mid-batch.
+		if _, alreadyReserve := reserveSet[proxy]; !alreadyReserve {
+			s.reserve = append(s.reserve, proxy)
+			reserveSet[proxy] = struct{}{}
+		}
 	}
 	if len(successSet) > 0 {
 		reserve := s.reserve[:0]
@@ -559,6 +570,9 @@ func (s *Store) ApplyReload(p Params, reserve []string, now float64) domain.Snap
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.p = p
+	if !p.Outage.Enabled {
+		s.guards = map[string]*guard{}
+	}
 	keep := make(map[string]struct{}, len(p.PredefinedSources))
 	for _, source := range p.PredefinedSources {
 		keep[source] = struct{}{}

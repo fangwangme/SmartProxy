@@ -47,7 +47,9 @@ func (m *App) Backup(ctx context.Context) map[string]any {
 	}
 }
 
-// Flush persists eligible minute aggregates.
+// Flush persists eligible minute aggregates. In shutdown mode it drains the
+// buffer repeatedly, so records that arrived while an earlier retry was
+// pending are not left behind.
 func (m *App) Flush(ctx context.Context, includeCurrent bool) bool {
 	if !acquire(m.flushGate, ctx) {
 		m.logger.Warn("feedback flush deferred: deadline exhausted")
@@ -55,28 +57,32 @@ func (m *App) Flush(ctx context.Context, includeCurrent bool) bool {
 	}
 	defer release(m.flushGate)
 	started := time.Now()
-	now := float64(time.Now().UnixNano()) / float64(time.Second)
-	flushID, records := m.store.PrepareFlush(includeCurrent, now)
-	if len(records) == 0 {
-		m.markFlushSuccess(now)
-		return true
-	}
-	converted := make([]storage.MinuteRecord, len(records))
-	for index, record := range records {
-		converted[index] = storage.MinuteRecord{
-			Minute:  time.Unix(record.Minute*60, 0).UTC(),
-			Source:  record.Source,
-			Success: record.Success,
-			Failure: record.Failure,
+	for {
+		now := float64(time.Now().UnixNano()) / float64(time.Second)
+		flushID, records := m.store.PrepareFlush(includeCurrent, now)
+		if len(records) == 0 {
+			m.markFlushSuccess(now)
+			return true
+		}
+		converted := make([]storage.MinuteRecord, len(records))
+		for index, record := range records {
+			converted[index] = storage.MinuteRecord{
+				Minute:  time.Unix(record.Minute*60, 0).UTC(),
+				Source:  record.Source,
+				Success: record.Success,
+				Failure: record.Failure,
+			}
+		}
+		if err := m.db.FlushFeedbackStats(ctx, converted, flushID); err != nil {
+			m.logger.Error("feedback aggregate flush failed; snapshot remains queued", "error", err)
+			return false
+		}
+		m.store.CommitFlush(records, float64(time.Now().UnixNano())/float64(time.Second))
+		m.markFlushSuccess(float64(time.Now().UnixNano()) / float64(time.Second))
+		m.logger.Info("feedback aggregates flushed", "records", len(records), "flush_id", flushID,
+			"duration_s", time.Since(started).Seconds())
+		if !includeCurrent {
+			return true
 		}
 	}
-	if err := m.db.FlushFeedbackStats(ctx, converted, flushID); err != nil {
-		m.logger.Error("feedback aggregate flush failed; snapshot remains queued", "error", err)
-		return false
-	}
-	m.store.CommitFlush(records, float64(time.Now().UnixNano())/float64(time.Second))
-	m.markFlushSuccess(float64(time.Now().UnixNano()) / float64(time.Second))
-	m.logger.Info("feedback aggregates flushed", "records", len(records), "flush_id", flushID,
-		"duration_s", time.Since(started).Seconds())
-	return true
 }

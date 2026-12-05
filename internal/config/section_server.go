@@ -90,7 +90,7 @@ func (c *Config) loadDatabase(r *reader) error {
 		return err
 	}
 	c.Database.Port = port
-	c.Database.DBName = r.str("database", "dbname", "proxy_db")
+	c.Database.DBName = r.str("database", "dbname", DefaultDBName)
 	c.Database.User = r.str("database", "user", "proxy_user")
 	c.Database.Password = r.str("database", "password", "")
 	minConn, err := r.intVal("database", "min_connections", DefaultDBMinConnections, 1, 0)

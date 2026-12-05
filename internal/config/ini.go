@@ -29,10 +29,11 @@ func ParseINI(data []byte) (*INI, error) {
 	for _, raw := range strings.Split(string(data), "\n") {
 		lineNo++
 		line := strings.TrimSuffix(raw, "\r")
-		if line == "" {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
 			continue
 		}
-		if line[0] == '#' || line[0] == ';' {
+		if trimmed[0] == '#' || trimmed[0] == ';' {
 			continue
 		}
 		if line[0] == ' ' || line[0] == '\t' {

@@ -60,6 +60,9 @@ func ProductionTarget(root string) (*Target, error) {
 	host, _ := ini.Get("database", "host")
 	portRaw, _ := ini.Get("database", "port")
 	dbname, _ := ini.Get("database", "dbname")
+	if strings.TrimSpace(dbname) == "" {
+		dbname = DefaultDBName
+	}
 	port := 5432
 	if portRaw != "" {
 		value, err := strconv.Atoi(strings.TrimSpace(portRaw))
@@ -97,7 +100,21 @@ func (c *Config) CheckProductionTarget() error {
 }
 
 func sameTarget(a, b Target) bool {
-	return strings.EqualFold(a.Host, b.Host) && a.Port == b.Port && a.DBName == b.DBName
+	return sameHost(a.Host, b.Host) && a.Port == b.Port && a.DBName == b.DBName
+}
+
+func sameHost(left, right string) bool {
+	return normalizedHost(left) == normalizedHost(right)
+}
+
+func normalizedHost(host string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	switch host {
+	case "localhost", "127.0.0.1", "::1", "[::1]":
+		return "loopback"
+	default:
+		return host
+	}
 }
 
 // Drift describes the differences between a live config and the example.

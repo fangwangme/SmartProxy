@@ -96,7 +96,7 @@ func (m *App) runValidation(ctx context.Context) {
 	failureKinds := map[int]map[string]int{}
 	for _, result := range results {
 		for _, target := range result.TargetResults {
-			if target.Success {
+			if !target.Tested || target.Success {
 				continue
 			}
 			if failureKinds[target.Index] == nil {
@@ -123,6 +123,13 @@ func (m *App) runValidation(ctx context.Context) {
 	if err := m.syncFromDB(ctx); err != nil {
 		m.logger.Warn("proxy sync after validation failed", "error", err)
 	}
+}
+
+// validationCommitSucceeded reports whether at least one non-empty update
+// committed. An empty update returns nil even when its operation was never
+// attempted, so the errors alone cannot decide this.
+func validationCommitSucceeded(successes, failures int, successErr, failureErr error) bool {
+	return (successes > 0 && successErr == nil) || (failures > 0 && failureErr == nil)
 }
 
 // commitValidationChunks commits every 250 results or 5 seconds, whichever
@@ -166,7 +173,7 @@ func (m *App) commitValidationChunks(results <-chan validator.Result, done chan<
 			m.logger.Error("validation failure chunk commit failed", "error", failureErr)
 			failureURLs = nil
 		}
-		if successErr == nil || failureErr == nil {
+		if validationCommitSucceeded(len(successes), len(failures), successErr, failureErr) {
 			state.committed = true
 		}
 		if failureErr == nil {
@@ -174,7 +181,7 @@ func (m *App) commitValidationChunks(results <-chan validator.Result, done chan<
 				state.recordedFailures[id] = struct{}{}
 			}
 		}
-		if successURLs != nil || failureURLs != nil {
+		if len(successURLs) > 0 || len(failureURLs) > 0 {
 			m.store.ApplyActiveDelta(successURLs, failureURLs, nowSeconds())
 		}
 		pending = pending[:0]

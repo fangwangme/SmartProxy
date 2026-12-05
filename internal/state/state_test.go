@@ -316,3 +316,69 @@ func TestHandoutDuplicateAndMismatch(t *testing.T) {
 		t.Fatalf("duplicate=%d mismatch=%d unmatched=%d, want 1/1/1", counters.Duplicate, counters.Mismatch, counters.Unmatched)
 	}
 }
+
+func TestReloadDisablingOutageGuardResumesScoring(t *testing.T) {
+	store, _ := testStore(t)
+	proxies := sharedProxies()
+	now := 1_000_000.0
+	store.ApplySync(activeSet(proxies), nil, now)
+	for round := 0; round < 2; round++ {
+		for _, proxy := range proxies {
+			feed(store, "source1", proxy, 100)
+		}
+	}
+	for round := 0; round < 2; round++ {
+		for _, proxy := range proxies {
+			store.ProcessFeedback("source1", proxy, 4, nil, "dead", "")
+		}
+	}
+	if !store.GuardStates()["source1"].Active {
+		t.Fatal("source1 guard did not activate")
+	}
+	before, _ := statOf(store, "source1", proxies[0])
+
+	params := testParams()
+	params.Outage.Enabled = false
+	store.ApplyReload(params, nil, now)
+	feed(store, "source1", proxies[0], 100)
+	after, _ := statOf(store, "source1", proxies[0])
+	if after.SuccessCount != before.SuccessCount+1 {
+		t.Fatalf("success count %d -> %d; disabled guard kept scoring paused", before.SuccessCount, after.SuccessCount)
+	}
+	if store.GuardStates()["source1"].Active {
+		t.Fatal("disabled guard is still active after reload")
+	}
+}
+
+func TestReloadDisablingOutageGuardDropsArmedJournal(t *testing.T) {
+	store, _ := testStore(t)
+	proxies := sharedProxies()
+	now := 1_000_000.0
+	store.ApplySync(activeSet(proxies), nil, now)
+	for round := 0; round < 2; round++ {
+		for _, proxy := range proxies {
+			feed(store, "source1", proxy, 100)
+		}
+	}
+
+	params := testParams()
+	params.Outage.Enabled = false
+	store.ApplyReload(params, nil, now)
+	feed(store, "source1", proxies[0], 100)
+	current, _ := statOf(store, "source1", proxies[0])
+	backup := store.CopyForBackup()["source1"][proxies[0]]
+	if backup.SuccessCount != current.SuccessCount {
+		t.Fatalf("backup success=%d current=%d; disabled guard still rolled back the journal", backup.SuccessCount, current.SuccessCount)
+	}
+}
+
+func TestValidationFailureRemainsServableUntilSync(t *testing.T) {
+	store, clock := testStore(t)
+	proxy := "http://192.0.2.203:8080"
+	store.ApplySync(map[string]struct{}{proxy: {}}, nil, *clock)
+	store.ApplyActiveDelta(nil, []string{proxy}, *clock)
+	handout := store.Handout("source1")
+	if handout == nil || handout.Proxy != proxy {
+		t.Fatalf("handout after a failed validation = %+v, want the proxy from reserve", handout)
+	}
+}

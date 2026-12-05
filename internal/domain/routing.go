@@ -50,6 +50,7 @@ type CandidateDraw struct {
 	Exploring        []string
 	CumWeights       []float64
 	ExplorationShare float64
+	TopScore         float64
 }
 
 // PremiumEntry is one member of the served premium list.

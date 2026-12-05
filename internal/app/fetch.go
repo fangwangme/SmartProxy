@@ -17,7 +17,7 @@ func (m *App) runFetch(ctx context.Context, job *fetchJob) {
 	m.jobsMu.Unlock()
 	m.logger.Info("fetching proxy source", "source", job.Name)
 
-	body, err := m.fetcher.Fetch(ctx, url)
+	body, err := m.currentFetcher().Fetch(ctx, url)
 	if err != nil {
 		m.fetchFailed(ctx, job, err)
 		return

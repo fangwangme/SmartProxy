@@ -19,9 +19,26 @@ type Proxy struct {
 	Port     int
 }
 
-// URL renders the canonical "protocol://ip:port" form.
+// URL renders the canonical "protocol://ip:port" form. A bare IPv6 address
+// is bracketed, so values read from older rows and test fixtures render
+// correctly too.
 func (p Proxy) URL() string {
-	return fmt.Sprintf("%s://%s:%d", p.Protocol, p.IP, p.Port)
+	host := p.IP
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	return fmt.Sprintf("%s://%s:%d", p.Protocol, host, p.Port)
+}
+
+// HostPort returns the address in net.Dial-compatible host:port form. The
+// database stores IPv6 literals bracketed; JoinHostPort adds the brackets
+// itself, so strip them first.
+func (p Proxy) HostPort() string {
+	host := p.IP
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return net.JoinHostPort(host, strconv.Itoa(p.Port))
 }
 
 // ParseProxyLine parses one proxy-list line. It accepts an explicit
@@ -52,20 +69,8 @@ func ParseProxyLine(line, defaultProtocol string) (Proxy, bool) {
 	if !ok {
 		return Proxy{}, false
 	}
-	if host == "" || strings.ContainsAny(host, "\x00\n\r\t ") {
-		return Proxy{}, false
-	}
-	host = strings.TrimPrefix(host, "[")
-	host = strings.TrimSuffix(host, "]")
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return Proxy{}, false
-	}
-	canonical := ip.String()
-	if ip.To4() == nil {
-		canonical = "[" + canonical + "]"
-	}
-	if len(canonical) > 45 {
+	canonical, ok := canonicalIP(host)
+	if !ok {
 		return Proxy{}, false
 	}
 	port, err := strconv.Atoi(strings.TrimSpace(portRaw))
@@ -89,7 +94,34 @@ func SplitProxyURL(raw string) (Proxy, bool) {
 	if err != nil || port < 1 || port > 65535 {
 		return Proxy{}, false
 	}
-	return Proxy{Protocol: protocol, IP: host, Port: port}, true
+	canonical, ok := canonicalIP(host)
+	if !ok {
+		return Proxy{}, false
+	}
+	return Proxy{Protocol: protocol, IP: canonical, Port: port}, true
+}
+
+// canonicalIP validates one address literal and returns the form the proxies
+// table stores: plain IPv4, bracketed IPv6.
+func canonicalIP(host string) (string, bool) {
+	host = strings.TrimSpace(host)
+	if host == "" || strings.ContainsAny(host, "\x00\n\r\t @") {
+		return "", false
+	}
+	host = strings.TrimPrefix(host, "[")
+	host = strings.TrimSuffix(host, "]")
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return "", false
+	}
+	canonical := ip.String()
+	if ip.To4() == nil {
+		canonical = "[" + canonical + "]"
+	}
+	if len(canonical) > 45 {
+		return "", false
+	}
+	return canonical, true
 }
 
 // splitHostPort splits "host:port" and "[v6]:port" without the net package's
@@ -106,11 +138,7 @@ func splitHostPort(value string) (string, string, bool) {
 	if index < 0 {
 		return "", "", false
 	}
-	host, port := value[:index], value[index+1:]
-	if strings.Contains(host, ":") {
-		return "", "", false
-	}
-	return host, port, true
+	return value[:index], value[index+1:], true
 }
 
 // Result is one normalized feedback observation: [timestamp, success, latency].

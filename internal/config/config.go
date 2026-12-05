@@ -23,6 +23,7 @@ const (
 	DefaultReadinessFlushMaxAge        = 180.0
 	DefaultLogDir                      = "./.local/logs"
 	DefaultLogFileBaseName             = "proxy"
+	DefaultDBName                      = "proxy_db"
 	DefaultDBMinConnections            = 2
 	DefaultDBMaxConnections            = 50
 	DefaultDBWriteMaxRetries           = 3

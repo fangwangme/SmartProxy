@@ -55,6 +55,20 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - CORS headers are sent only on `/api/*` for configured origins; browser
   requests carrying `Origin` or `Sec-Fetch-Site: cross-site` are refused on
   internal routes and `POST /feedback`.
+- `--no-restore` keeps its isolated backup path across a reload, and reload
+  rebuilds the fetcher and re-reads the shutdown deadline. Disabling
+  `outage_guard_enabled` clears active and armed guards instead of freezing
+  scoring or leaving a rollback journal behind.
+- A validation chunk that fails keeps the proxy in the servable reserve until
+  the batch-end sync; this prevents a transient 404 while validation is
+  running. A partial validation write no longer marks the batch committed.
+- IPv6 proxy literals parse in both bracketed and unbracketed form, validate
+  with the correct `host:port`, and retain their reserve records. Early
+  multi-target decisions no longer report untested targets as failures, and a
+  pending scheduler follow-up honours `SetNext` backoff.
+- Shutdown drains a pending feedback snapshot and any records added while it
+  was being retried. The INI parser accepts indented comments and whitespace,
+  and the systemd/launchd templates send stderr to `smartproxy.stderr.log`.
 
 ### Changed
 

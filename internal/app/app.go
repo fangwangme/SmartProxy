@@ -39,6 +39,7 @@ type App struct {
 	store     *state.Store
 	db        *storage.DB
 	fetcher   *fetcher.Fetcher
+	fetcherMu sync.RWMutex
 	scheduler *scheduler.Scheduler
 
 	jobsMu   sync.Mutex
@@ -99,6 +100,11 @@ func New(ctx context.Context, root, configPath, restoreMode string, logger *slog
 	app.loadJobs(cfg)
 	for _, warning := range cfg.Warnings {
 		logger.Warn(warning)
+	}
+	if cfg.Server.ReadinessValidationMaxAge < time.Duration(cfg.Validator.WindowMinutes)*time.Minute+cfg.Scheduler.ValidationInterval {
+		logger.Warn("readiness_validation_max_age_seconds is shorter than one revalidation window plus a validation interval; /ready will report not_ready while a fully validated pool is healthy and idle",
+			"readiness_validation_max_age", cfg.Server.ReadinessValidationMaxAge,
+			"required", time.Duration(cfg.Validator.WindowMinutes)*time.Minute+cfg.Scheduler.ValidationInterval)
 	}
 	drift := cfg.CheckDrift(filepath.Join(root, "config", "config.example.ini"))
 	app.logDrift(drift)
@@ -218,6 +224,18 @@ func (a *App) Start(ctx context.Context) error {
 	return nil
 }
 
+func (a *App) currentFetcher() *fetcher.Fetcher {
+	a.fetcherMu.RLock()
+	defer a.fetcherMu.RUnlock()
+	return a.fetcher
+}
+
+func (a *App) setFetcher(next *fetcher.Fetcher) {
+	a.fetcherMu.Lock()
+	defer a.fetcherMu.Unlock()
+	a.fetcher = next
+}
+
 // Config returns the current immutable configuration.
 func (a *App) Config() *config.Config {
 	a.cfgMu.RLock()
@@ -306,8 +324,9 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 	cfg := app.Config()
 	server := api.New(app, filepath.Join(opts.Root, ".local", "dist"), logger)
 	serveErr := make(chan error, 1)
+	port, connectionLimit := cfg.Server.Port, cfg.Server.ConnectionLimit
 	go func() {
-		serveErr <- server.ListenAndServe(cfg.Server.Port, cfg.Server.ConnectionLimit)
+		serveErr <- server.ListenAndServe(port, connectionLimit)
 	}()
 
 	var serveFailure error
@@ -322,7 +341,9 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 	}
 
 	// The signal context is already cancelled; draining and persistence need
-	// their own deadline budget.
+	// their own deadline budget. Re-read the config so a reloaded shutdown
+	// deadline is the one the launcher will use.
+	cfg = app.Config()
 	shutdownCtx := context.Background()
 	shutdownStarted := time.Now()
 	deadline := shutdownStarted.Add(cfg.Server.ShutdownDeadline)

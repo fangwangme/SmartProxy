@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fangwangme/SmartProxy/internal/config"
+	"github.com/fangwangme/SmartProxy/internal/fetcher"
 	"github.com/fangwangme/SmartProxy/internal/scheduler"
 )
 
@@ -30,6 +31,9 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 	}
 	if err := next.CheckProductionTarget(); err != nil {
 		return nil, err
+	}
+	if m.restoreMode == "no-restore" {
+		next.Backup.Path = config.NoRestorePath(next.Backup.Path)
 	}
 	// Restart-only settings keep the running values.
 	next.Server.Port = old.Server.Port
@@ -158,6 +162,7 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 	m.cfgMu.Lock()
 	m.cfg = next
 	m.cfgMu.Unlock()
+	m.setFetcher(fetcher.New(fetcherConfig(next.Fetcher)))
 	m.db.SetWritePolicy(next.Database.WriteMaxRetries, next.Database.WriteRetryBase, next.Database.QueryTimeout)
 
 	m.jobsMu.Lock()

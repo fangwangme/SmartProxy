@@ -8,7 +8,10 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=PROJECT_DIR
+ExecStartPre=/bin/mkdir -p PROJECT_DIR/.local/logs
 ExecStart=PROJECT_DIR/.local/bin/smartproxy serve --config PROJECT_DIR/config/config.ini
+StandardOutput=append:PROJECT_DIR/.local/logs/smartproxy.stderr.log
+StandardError=append:PROJECT_DIR/.local/logs/smartproxy.stderr.log
 Restart=on-failure
 RestartSec=5
 

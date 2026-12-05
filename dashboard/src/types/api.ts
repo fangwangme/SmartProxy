@@ -1,5 +1,5 @@
 /**
- * Wire types for the dashboard endpoints in `src/api/server.py`.
+ * Wire types for the dashboard endpoints in `internal/api`.
  *
  * `success_rate` is `null` for a time slot with no traffic — the backend
  * deliberately distinguishes "no requests" from "0% success", so charts must

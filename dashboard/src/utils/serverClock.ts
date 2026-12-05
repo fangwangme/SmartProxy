@@ -36,6 +36,13 @@ const currentServerDate = (): Date | null => {
   )
 }
 
+const currentServerEpochMs = (): number | null => {
+	if (!anchor) return null
+	return anchor.serverEpochMs + Math.max(0, Date.now() - anchor.receivedEpochMs)
+}
+
+export const serverNowEpochMs = (): number | null => currentServerEpochMs()
+
 export const serverNowMinutes = (): number | null => {
   const current = currentServerDate()
   return current ? current.getUTCHours() * 60 + current.getUTCMinutes() : null

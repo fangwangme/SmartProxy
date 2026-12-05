@@ -37,6 +37,7 @@ type TargetResult struct {
 	Index       int
 	Success     bool
 	FailureKind string
+	Tested      bool
 }
 
 // Result is one proxy's validation outcome.
@@ -84,7 +85,7 @@ func (v *Validator) Validate(ctx context.Context, rows []domain.ValidationCandid
 				onResult(results[index])
 			}
 			for _, target := range results[index].TargetResults {
-				if !target.Success && onTargetFailure != nil {
+				if target.Tested && !target.Success && onTargetFailure != nil {
 					onTargetFailure(target.Index, target.FailureKind)
 				}
 			}
@@ -100,7 +101,7 @@ func (v *Validator) Validate(ctx context.Context, rows []domain.ValidationCandid
 		}
 		completed++
 		for _, target := range result.TargetResults {
-			if target.Success && target.Index < len(successesByTarget) {
+			if target.Tested && target.Success && target.Index < len(successesByTarget) {
 				successesByTarget[target.Index]++
 			}
 		}
@@ -171,7 +172,7 @@ func (v *Validator) validateProxy(parent context.Context, row domain.ValidationC
 			continue
 		}
 		remaining--
-		targetResults[outcome.index] = TargetResult{Index: outcome.index, Success: outcome.success, FailureKind: outcome.kind}
+		targetResults[outcome.index] = TargetResult{Index: outcome.index, Success: outcome.success, FailureKind: outcome.kind, Tested: true}
 		if outcome.success {
 			successes++
 			latencies = append(latencies, outcome.latency)
@@ -202,7 +203,7 @@ func (v *Validator) validateProxy(parent context.Context, row domain.ValidationC
 }
 
 func (v *Validator) requestTarget(ctx context.Context, row domain.ValidationCandidate, target string) error {
-	proxyURL := url.URL{Scheme: row.Proxy.Protocol, Host: net.JoinHostPort(row.Proxy.IP, strconv.Itoa(row.Proxy.Port))}
+	proxyURL := url.URL{Scheme: row.Proxy.Protocol, Host: row.Proxy.HostPort()}
 	var transport *http.Transport
 	switch row.Proxy.Protocol {
 	case "http", "https":
@@ -284,16 +285,20 @@ func failureKind(err error) string {
 }
 
 func (v *Validator) socksDialer(ctx context.Context, row domain.ValidationCandidate) (func(context.Context, string, string) (net.Conn, error), error) {
-	proxyAddress := net.JoinHostPort(row.Proxy.IP, strconv.Itoa(row.Proxy.Port))
+	proxyAddress := row.Proxy.HostPort()
 	direct := &net.Dialer{Timeout: v.cfg.ConnectTimeout}
 	if row.Proxy.Protocol == "socks5" {
-		base, err := proxy.SOCKS5("tcp", proxyAddress, nil, direct)
+		base, err := proxy.SOCKS5("tcp", proxyAddress, nil, deadlineDialer{direct: direct, timeout: v.cfg.ConnectTimeout})
 		if err != nil {
 			return nil, err
 		}
 		return func(ctx context.Context, network, address string) (net.Conn, error) {
 			if contextDialer, ok := base.(proxy.ContextDialer); ok {
-				return contextDialer.DialContext(ctx, network, address)
+				conn, err := contextDialer.DialContext(ctx, network, address)
+				if err == nil {
+					_ = conn.SetDeadline(time.Time{})
+				}
+				return conn, err
 			}
 			type dialResult struct {
 				conn net.Conn
@@ -332,6 +337,16 @@ func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddress, targetAdd
 	if err != nil {
 		return nil, err
 	}
+	setHandshakeDeadline(ctx, conn, dialer.Timeout)
+	stop := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-stop:
+		}
+	}()
+	defer close(stop)
 	request := []byte{4, 1, 0, 0, 0, 0, 0, 0, 0}
 	binary.BigEndian.PutUint16(request[2:4], uint16(port))
 	ip := net.ParseIP(host)
@@ -365,5 +380,34 @@ func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddress, targetAdd
 		conn.Close()
 		return nil, fmt.Errorf("SOCKS4 request rejected with code %d", response[1])
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return conn, nil
+}
+
+type deadlineDialer struct {
+	direct  *net.Dialer
+	timeout time.Duration
+}
+
+func (d deadlineDialer) Dial(network, address string) (net.Conn, error) {
+	return d.DialContext(context.Background(), network, address)
+}
+
+func (d deadlineDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	conn, err := d.direct.DialContext(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	setHandshakeDeadline(ctx, conn, d.timeout)
+	return conn, nil
+}
+
+func setHandshakeDeadline(ctx context.Context, conn net.Conn, timeout time.Duration) {
+	deadline, ok := ctx.Deadline()
+	if !ok && timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
+	if !deadline.IsZero() {
+		_ = conn.SetDeadline(deadline)
+	}
 }
