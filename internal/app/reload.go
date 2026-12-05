@@ -1,4 +1,4 @@
-package manager
+package app
 
 import (
 	"context"
@@ -21,7 +21,7 @@ var restartRequired = []string{
 
 // Reload re-reads the config, validates it, queries the database and then
 // publishes configuration, sources, reserve and pools in one swap.
-func (m *Manager) Reload(ctx context.Context) (map[string]any, error) {
+func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 	started := time.Now()
 	old := m.Config()
 	next, err := config.Load(m.configPath, m.root)
@@ -154,7 +154,7 @@ func (m *Manager) Reload(ctx context.Context) (map[string]any, error) {
 	}
 
 	// One swap.
-	infos := m.store.ApplyReload(params, reserve, nowSeconds())
+	snapshot := m.store.ApplyReload(params, reserve, nowSeconds())
 	m.cfgMu.Lock()
 	m.cfg = next
 	m.cfgMu.Unlock()
@@ -196,11 +196,7 @@ func (m *Manager) Reload(ctx context.Context) (map[string]any, error) {
 		m.logger.Warn(warning)
 	}
 	m.logDrift(next.CheckDrift(filepath.Join(m.root, "config", "config.example.ini")))
-	for _, info := range infos {
-		m.logger.Info("candidate pool rebuilt",
-			"source", info.Source, "visible", info.Visible,
-			"ranked", info.Ranked, "exploring", info.Exploring, "top_score", info.TopScore)
-	}
+	m.logPools("candidate pool rebuilt", snapshot)
 	m.logger.Info("configuration reloaded",
 		"added_jobs", addedJobs, "removed_jobs", removedJobs,
 		"added_sources", addedSources, "removed_sources", removedSources,
@@ -216,7 +212,7 @@ func (m *Manager) Reload(ctx context.Context) (map[string]any, error) {
 	}, nil
 }
 
-func (m *Manager) retunePeriodicTasks(cfg *config.Config) {
+func (m *App) retunePeriodicTasks(cfg *config.Config) {
 	m.scheduler.SetInterval(validationTask, cfg.Scheduler.ValidationInterval)
 	m.scheduler.SetInterval(flushTask, cfg.Scheduler.StatsFlushInterval)
 	m.scheduler.SetInterval(sourceRefreshTask, cfg.Scheduler.SourceRefresh)

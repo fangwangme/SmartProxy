@@ -1,5 +1,8 @@
-// Package state holds all reputation state - stats, leases, outage guards and
-// the premium list - behind one lock and publishes routing snapshots.
+// Package state holds the reputation state - stats, leases, outage guards,
+// the premium list and the snapshot pointer - behind one lock. It performs no
+// I/O and knows nothing about routing algorithms; the app supplies a builder
+// that turns the view into an immutable snapshot and the draw function that
+// picks one candidate.
 package state
 
 import (
@@ -13,7 +16,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/fangwangme/SmartProxy/internal/domain"
-	"github.com/fangwangme/SmartProxy/internal/routing"
 	"github.com/fangwangme/SmartProxy/internal/scoring"
 )
 
@@ -33,7 +35,7 @@ type OutageParams struct {
 // Params is the complete policy the store runs on.
 type Params struct {
 	Scoring           scoring.Params
-	Shape             routing.Shape
+	Shape             domain.Shape
 	Baseline          float64
 	PremiumMinUsage   int64
 	PremiumPoolSize   int
@@ -49,49 +51,35 @@ type Params struct {
 }
 
 // Handout is one served proxy.
-type Handout struct {
-	Proxy     string
-	Source    string
-	HandoutID string
-}
-
-// Stats is one snapshot of the counters the API exposes.
-type Stats struct {
-	AcceptedSuccess  int64
-	AcceptedFailure  int64
-	AcceptedUnscored int64
-	Unmatched        int64
-	Duplicate        int64
-	Mismatch         int64
-	DedupEvictions   int64
-	Active           int
-	Reserve          int
-	Premium          int
-	IsValidating     bool
-	Guards           map[string]GuardStatus
-}
+type Handout = domain.Handout
 
 // GuardStatus is the exported state of one source's outage guard.
-type GuardStatus struct {
-	Active        bool
-	PausedUpdates int64
+type GuardStatus = domain.GuardStatus
+
+// View is the read-only state handed to a snapshot builder under the lock.
+// The builder must not retain the pointers after it returns.
+type View struct {
+	Stats      map[string]map[string]*domain.ProxyStat
+	Active     map[string]struct{}
+	Reserve    []string
+	Params     Params
+	Now        float64
+	Generation uint64
 }
 
-// SourceSyncInfo is one source's post-sync shape, for the log line.
-type SourceSyncInfo struct {
-	Source    string
-	Visible   int
-	Ranked    int
-	Exploring int
-	TopScore  float64
-}
+// Builder turns a View into the immutable snapshot that handouts read.
+type Builder func(View) domain.Snapshot
+
+// DrawFunc picks one member of a candidate pool. Routing supplies it so this
+// package does not depend on the routing algorithms.
+type DrawFunc func(domain.CandidateDraw, *rand.Rand) string
 
 type guard struct {
 	active                bool
 	previousWindowHealthy bool
 	observations          []observation
 	journal               map[statKey]statSnapshot
-	removedPremium        []routing.PremiumEntry
+	removedPremium        []domain.PremiumEntry
 	pausedUpdates         int64
 	completedWindows      int64
 	lastTransition        *float64
@@ -122,28 +110,30 @@ type statSnapshot struct {
 
 // Store is the single reputation store.
 type Store struct {
-	mu    sync.Mutex
-	p     Params
+	mu sync.Mutex
+	p  Params
+
 	rngMu sync.Mutex
 	rng   *rand.Rand
 
-	logger *slog.Logger
+	builder Builder
+	draw    DrawFunc
+	logger  *slog.Logger
 
 	stats          map[string]map[string]*domain.ProxyStat
 	active         map[string]struct{}
 	reserve        []string
 	guards         map[string]*guard
-	premium        []routing.PremiumEntry
+	premium        []domain.PremiumEntry
 	premiumByProxy map[string]string
 
 	leases    map[string]*domain.Lease
 	dedup     map[string]float64
 	dedupRing []string
 
-	snapshot     atomic.Pointer[routing.Snapshot]
-	generation   uint64
-	pendingPools map[string]routing.CandidateDraw
-	clock        func() float64
+	snapshot   atomic.Pointer[domain.Snapshot]
+	generation uint64
+	clock      func() float64
 
 	acceptedSuccess  int64
 	acceptedFailure  int64
@@ -154,18 +144,8 @@ type Store struct {
 	dedupEvictions   int64
 	warnedUnscored   map[[2]string]struct{}
 
-	validationTargetFailures map[[2]string]int64
-
 	minuteBuffer map[int64]map[string]*minuteCounts
 	flushPending *flushPending
-
-	lastFlushSuccess        *float64
-	lastValidationSuccess   *float64
-	lastValidationHealthy   bool
-	isValidating            bool
-	lastBackupDuration      float64
-	lastLockHold            float64
-	lastPlanRefreshDuration float64
 }
 
 type minuteCounts struct {
@@ -178,29 +158,37 @@ type flushPending struct {
 	records []MinuteRecord
 }
 
-// New builds an empty store. Stats for predefined sources are created lazily.
-func New(p Params, logger *slog.Logger) *Store {
+// New builds an empty store.
+func New(p Params, logger *slog.Logger, builder Builder, draw DrawFunc) *Store {
 	store := &Store{
-		p:                        p,
-		logger:                   logger,
-		rng:                      rand.New(rand.NewSource(time.Now().UnixNano())),
-		stats:                    map[string]map[string]*domain.ProxyStat{},
-		active:                   map[string]struct{}{},
-		guards:                   map[string]*guard{},
-		premiumByProxy:           map[string]string{},
-		leases:                   map[string]*domain.Lease{},
-		dedup:                    map[string]float64{},
-		warnedUnscored:           map[[2]string]struct{}{},
-		validationTargetFailures: map[[2]string]int64{},
-		minuteBuffer:             map[int64]map[string]*minuteCounts{},
-		pendingPools:             map[string]routing.CandidateDraw{},
-		clock:                    nowSeconds,
+		p:              p,
+		rng:            rand.New(rand.NewSource(time.Now().UnixNano())),
+		builder:        builder,
+		draw:           draw,
+		logger:         logger,
+		stats:          map[string]map[string]*domain.ProxyStat{},
+		active:         map[string]struct{}{},
+		guards:         map[string]*guard{},
+		premiumByProxy: map[string]string{},
+		leases:         map[string]*domain.Lease{},
+		dedup:          map[string]float64{},
+		warnedUnscored: map[[2]string]struct{}{},
+		minuteBuffer:   map[int64]map[string]*minuteCounts{},
+		clock:          nowSeconds,
 	}
 	for _, source := range p.PredefinedSources {
 		store.stats[source] = map[string]*domain.ProxyStat{}
 	}
-	store.publishLocked()
+	store.rebuildLocked(store.clock(), false)
 	return store
+}
+
+// SetClock replaces the store's clock. Tests use it for lease and decay
+// determinism; production leaves the wall clock in place.
+func (s *Store) SetClock(clock func() float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clock = clock
 }
 
 func (s *Store) statsPool(source string) map[string]*domain.ProxyStat {
@@ -210,10 +198,6 @@ func (s *Store) statsPool(source string) map[string]*domain.ProxyStat {
 		s.stats[source] = pool
 	}
 	return pool
-}
-
-func (s *Store) shape() routing.Shape {
-	return s.p.Shape
 }
 
 // NormalizeSource maps an unknown source to the configured default.
@@ -228,42 +212,34 @@ func (s *Store) NormalizeSource(source string) string {
 	return s.p.DefaultSource
 }
 
-// ApplySync publishes a database view: the live set and the reserve, then ages
+// ApplySync publishes a database view: the live set and reserve, then ages
 // every stat, sweeps leases, seeds pool members, truncates dead history and
 // rebuilds every pool.
-func (s *Store) ApplySync(active map[string]struct{}, reserve []string, now float64) []SourceSyncInfo {
+func (s *Store) ApplySync(active map[string]struct{}, reserve []string, now float64) domain.Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active = active
 	s.reserve = append([]string(nil), reserve...)
-	infos := s.rebuildAllLocked(now, true)
-	s.publishLocked()
-	return infos
+	return s.rebuildLocked(now, true)
 }
 
 // PublishReserve republishes rows a fetch just committed without touching the
 // live set.
-func (s *Store) PublishReserve(reserve []string, now float64) []SourceSyncInfo {
+func (s *Store) PublishReserve(reserve []string, now float64) domain.Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reserve = append([]string(nil), reserve...)
-	infos := s.rebuildAllLocked(now, false)
-	s.publishLocked()
-	return infos
+	return s.rebuildLocked(now, false)
 }
 
 // RefreshPools rebuilds every pool from the current in-memory state.
-func (s *Store) RefreshPools(now float64) {
-	started := time.Now()
+func (s *Store) RefreshPools(now float64) domain.Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rebuildAllLocked(now, false)
-	s.publishLocked()
-	s.lastPlanRefreshDuration = time.Since(started).Seconds()
+	return s.rebuildLocked(now, false)
 }
 
-func (s *Store) rebuildAllLocked(now float64, age bool) []SourceSyncInfo {
-	infos := make([]SourceSyncInfo, 0, len(s.p.PredefinedSources))
+func (s *Store) rebuildLocked(now float64, age bool) domain.Snapshot {
 	for _, source := range s.p.PredefinedSources {
 		pool := s.statsPool(source)
 		for proxy := range s.active {
@@ -279,74 +255,58 @@ func (s *Store) rebuildAllLocked(now float64, age bool) []SourceSyncInfo {
 			}
 			s.truncateLocked(source, pool)
 		}
-		topTier := s.topTierLocked(pool)
-		draw := routing.BuildPool(source, pool, s.active, s.reserve, topTier, s.p.Baseline, s.shape(), now)
+	}
+	view := View{
+		Stats:      s.stats,
+		Active:     s.active,
+		Reserve:    s.reserve,
+		Params:     s.p,
+		Now:        now,
+		Generation: s.generation + 1,
+	}
+	snapshot := s.builder(view)
+	if snapshot.Pools == nil {
+		snapshot.Pools = map[string]domain.CandidateDraw{}
+	}
+	for source, draw := range snapshot.Pools {
+		pool := s.statsPool(source)
 		for _, proxy := range draw.Pool {
 			if _, exists := pool[proxy]; !exists {
 				stat := scoring.NewStat(s.p.Scoring)
 				pool[proxy] = &stat
 			}
 		}
-		topScore := 0.0
-		if len(draw.Pool) > 0 {
-			if stat := pool[draw.Pool[0]]; stat != nil {
-				topScore = stat.Score
-			}
-		}
-		infos = append(infos, SourceSyncInfo{
-			Source:    source,
-			Visible:   len(s.active) + len(s.reserve),
-			Ranked:    len(draw.Ranked),
-			Exploring: len(draw.Exploring),
-			TopScore:  topScore,
-		})
-		s.setPoolLocked(source, draw)
 	}
-	s.syncPremiumLocked()
-	return infos
+	s.adoptSnapshotLocked(&snapshot)
+	return snapshot
 }
 
-// poolCache keeps the freshly built draw until publication replaces the
-// snapshot; it only exists so rebuildAllLocked can gather log info.
-func (s *Store) setPoolLocked(source string, draw routing.CandidateDraw) {
-	if s.pendingPools == nil {
-		s.pendingPools = map[string]routing.CandidateDraw{}
+func (s *Store) adoptSnapshotLocked(snapshot *domain.Snapshot) {
+	s.generation++
+	snapshot.Generation = s.generation
+	s.premium = append([]domain.PremiumEntry(nil), snapshot.Premium...)
+	s.premiumByProxy = make(map[string]string, len(s.premium))
+	for _, entry := range s.premium {
+		s.premiumByProxy[entry.Proxy] = entry.Source
 	}
-	s.pendingPools[source] = draw
+	s.snapshot.Store(snapshot)
 }
 
-// topTierLocked is the reporting tier list; it is also the input to
-// selection_strategy = tiered.
-func (s *Store) topTierLocked(pool map[string]*domain.ProxyStat) map[string]struct{} {
-	type entry struct {
-		proxy string
-		score float64
+// publishPremiumLocked republishes the current pools with an updated premium
+// list after a feedback demotion.
+func (s *Store) publishPremiumLocked() {
+	current := s.snapshot.Load()
+	if current == nil {
+		return
 	}
-	entries := make([]entry, 0, len(s.active))
-	for proxy := range s.active {
-		score := s.p.Baseline
-		if stat := pool[proxy]; stat != nil {
-			score = stat.Score
-		}
-		entries = append(entries, entry{proxy: proxy, score: score})
+	s.generation++
+	snapshot := &domain.Snapshot{
+		Generation: s.generation,
+		Pools:      current.Pools,
+		Active:     current.Active,
+		Reserve:    current.Reserve,
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].score != entries[j].score {
-			return entries[i].score > entries[j].score
-		}
-		return entries[i].proxy < entries[j].proxy
-	})
-	if len(entries) > s.p.MaxPoolSize {
-		entries = entries[:s.p.MaxPoolSize]
-	}
-	topTier := map[string]struct{}{}
-	for index, entry := range entries {
-		if index >= s.p.TopTierSize {
-			break
-		}
-		topTier[entry.proxy] = struct{}{}
-	}
-	return topTier
+	s.snapshot.Store(snapshot)
 }
 
 func (s *Store) truncateLocked(source string, pool map[string]*domain.ProxyStat) {
@@ -402,37 +362,6 @@ func feedbackTS(stat *domain.ProxyStat) float64 {
 	return *stat.LastFeedbackTS
 }
 
-func (s *Store) publishLocked() {
-	if s.pendingPools == nil {
-		s.pendingPools = map[string]routing.CandidateDraw{}
-	}
-	pools := make(map[string]routing.CandidateDraw, len(s.pendingPools))
-	for source, draw := range s.pendingPools {
-		pools[source] = draw
-	}
-	active := make(map[string]struct{}, len(s.active))
-	for proxy := range s.active {
-		active[proxy] = struct{}{}
-	}
-	s.generation++
-	snapshot := &routing.Snapshot{
-		Generation: s.generation,
-		Pools:      pools,
-		Premium:    append([]routing.PremiumEntry(nil), s.premium...),
-		Active:     active,
-		Reserve:    append([]string(nil), s.reserve...),
-	}
-	s.snapshot.Store(snapshot)
-}
-
-func (s *Store) syncPremiumLocked() {
-	s.premium = routing.BuildPremiumList(s.stats, s.active, s.p.PremiumMinUsage, s.p.Baseline, s.p.PremiumPoolSize)
-	s.premiumByProxy = make(map[string]string, len(s.premium))
-	for _, entry := range s.premium {
-		s.premiumByProxy[entry.Proxy] = entry.Source
-	}
-}
-
 // Handout draws one proxy for a source and records its lease. It returns nil
 // only when the source's pool is empty, which means the database holds no
 // proxy.
@@ -442,8 +371,7 @@ func (s *Store) Handout(source string) *Handout {
 	draw, ok := snapshot.Pools[source]
 	if !ok {
 		s.mu.Lock()
-		s.rebuildAllLocked(s.clock(), false)
-		s.publishLocked()
+		s.rebuildLocked(s.clock(), false)
 		s.mu.Unlock()
 		snapshot = s.snapshot.Load()
 		draw, ok = snapshot.Pools[source]
@@ -452,7 +380,7 @@ func (s *Store) Handout(source string) *Handout {
 		return nil
 	}
 	s.rngMu.Lock()
-	proxy := drawPick(draw, s.rng)
+	proxy := s.draw(draw, s.rng)
 	s.rngMu.Unlock()
 	if proxy == "" {
 		return nil
@@ -470,31 +398,12 @@ func (s *Store) Handout(source string) *Handout {
 	return &Handout{Proxy: proxy, Source: source, HandoutID: id}
 }
 
-func drawPick(draw routing.CandidateDraw, rng *rand.Rand) string {
-	if len(draw.Exploring) > 0 && (len(draw.Ranked) == 0 || rng.Float64() < draw.ExplorationShare) {
-		return draw.Exploring[rng.Intn(len(draw.Exploring))]
-	}
-	if len(draw.Ranked) == 0 {
-		return ""
-	}
-	if draw.CumWeights == nil {
-		return draw.Ranked[rng.Intn(len(draw.Ranked))]
-	}
-	total := draw.CumWeights[len(draw.CumWeights)-1]
-	target := rng.Float64() * total
-	index := sort.SearchFloat64s(draw.CumWeights, target)
-	if index >= len(draw.Ranked) {
-		index = len(draw.Ranked) - 1
-	}
-	return draw.Ranked[index]
-}
-
 // PremiumHandout draws uniformly from the served premium list.
 func (s *Store) PremiumHandout() *Handout {
 	now := s.clock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var candidates []routing.PremiumEntry
+	var candidates []domain.PremiumEntry
 	for _, entry := range s.premium {
 		stat := s.statsPool(entry.Source)[entry.Proxy]
 		if stat == nil {
@@ -503,7 +412,7 @@ func (s *Store) PremiumHandout() *Handout {
 		if _, active := s.active[entry.Proxy]; !active {
 			continue
 		}
-		if !routing.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
+		if !domain.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
 			continue
 		}
 		candidates = append(candidates, entry)
@@ -533,9 +442,28 @@ func (s *Store) PremiumHandout() *Handout {
 	return &Handout{Proxy: choice.Proxy, Source: choice.Source, HandoutID: id}
 }
 
+func (s *Store) syncPremiumLocked() {
+	if s.builder == nil {
+		return
+	}
+	view := View{
+		Stats:   s.stats,
+		Active:  s.active,
+		Reserve: s.reserve,
+		Params:  s.p,
+		Now:     s.clock(),
+	}
+	snapshot := s.builder(view)
+	s.premium = append([]domain.PremiumEntry(nil), snapshot.Premium...)
+	s.premiumByProxy = make(map[string]string, len(s.premium))
+	for _, entry := range s.premium {
+		s.premiumByProxy[entry.Proxy] = entry.Source
+	}
+}
+
 // ApplyActiveDelta applies a committed validation chunk to the in-memory live
 // set and republishes the pools.
-func (s *Store) ApplyActiveDelta(successes, failures []string, now float64) {
+func (s *Store) ApplyActiveDelta(successes, failures []string, now float64) domain.Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	successSet := make(map[string]struct{}, len(successes))
@@ -555,8 +483,7 @@ func (s *Store) ApplyActiveDelta(successes, failures []string, now float64) {
 		}
 		s.reserve = reserve
 	}
-	s.rebuildAllLocked(now, false)
-	s.publishLocked()
+	return s.rebuildLocked(now, false)
 }
 
 func (s *Store) markHandedOutLocked(source, proxy string, stat *domain.ProxyStat, now float64) string {
@@ -572,14 +499,6 @@ func (s *Store) markHandedOutLocked(source, proxy string, stat *domain.ProxyStat
 
 func nowSeconds() float64 {
 	return float64(time.Now().UnixNano()) / float64(time.Second)
-}
-
-// SetClock replaces the store's clock. Tests use it for lease and decay
-// determinism; production leaves the wall clock in place.
-func (s *Store) SetClock(clock func() float64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.clock = clock
 }
 
 // BestRecordsOutside returns, per source, the best-scored feedback records
@@ -598,7 +517,7 @@ func (s *Store) BestRecordsOutsideWith(p Params, covered map[string]struct{}) []
 	return s.bestRecordsOutsideLocked(p.Shape, covered)
 }
 
-func (s *Store) bestRecordsOutsideLocked(shape routing.Shape, covered map[string]struct{}) []string {
+func (s *Store) bestRecordsOutsideLocked(shape domain.Shape, covered map[string]struct{}) []string {
 	seen := map[string]struct{}{}
 	var wanted []string
 	for source, pool := range s.stats {
@@ -636,7 +555,7 @@ func (s *Store) bestRecordsOutsideLocked(shape routing.Shape, covered map[string
 
 // ApplyReload publishes a validated reload in one swap: configuration,
 // sources, reserve, pools and premium.
-func (s *Store) ApplyReload(p Params, reserve []string, now float64) []SourceSyncInfo {
+func (s *Store) ApplyReload(p Params, reserve []string, now float64) domain.Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.p = p
@@ -653,10 +572,12 @@ func (s *Store) ApplyReload(p Params, reserve []string, now float64) []SourceSyn
 		}
 		delete(s.stats, source)
 		delete(s.guards, source)
-		delete(s.pendingPools, source)
 	}
 	s.reserve = append([]string(nil), reserve...)
-	infos := s.rebuildAllLocked(now, false)
-	s.publishLocked()
-	return infos
+	return s.rebuildLocked(now, false)
+}
+
+// Snapshot returns the published routing snapshot.
+func (s *Store) Snapshot() *domain.Snapshot {
+	return s.snapshot.Load()
 }

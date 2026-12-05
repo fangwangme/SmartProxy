@@ -11,35 +11,84 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fangwangme/SmartProxy/internal/config"
-	"github.com/fangwangme/SmartProxy/internal/manager"
+	"github.com/fangwangme/SmartProxy/internal/domain"
 	"github.com/fangwangme/SmartProxy/internal/routing"
 	"github.com/fangwangme/SmartProxy/internal/scoring"
 	"github.com/fangwangme/SmartProxy/internal/state"
-	"github.com/fangwangme/SmartProxy/internal/storage"
 )
 
 type fakeRuntime struct {
-	cfg   *config.Config
-	store *state.Store
+	settings Settings
+	store    *state.Store
 }
 
-func (f *fakeRuntime) Config() *config.Config               { return f.cfg }
-func (f *fakeRuntime) Version() string                      { return "3.3.9 (test)" }
-func (f *fakeRuntime) Store() *state.Store                  { return f.store }
-func (f *fakeRuntime) DB() *storage.DB                      { return nil }
-func (f *fakeRuntime) DashboardSources() []string           { return []string{"default"} }
-func (f *fakeRuntime) Handout(source string) *state.Handout { return f.store.Handout(source) }
-func (f *fakeRuntime) PremiumHandout() *state.Handout       { return f.store.PremiumHandout() }
-func (f *fakeRuntime) PendingJobs() map[string]bool         { return map[string]bool{} }
+func (f *fakeRuntime) Settings() Settings                    { return f.settings }
+func (f *fakeRuntime) Version() string                       { return "3.3.9 (test)" }
+func (f *fakeRuntime) DashboardSources() []string            { return []string{"default"} }
+func (f *fakeRuntime) PendingJobs() map[string]bool          { return map[string]bool{} }
+func (f *fakeRuntime) Handout(source string) *domain.Handout { return f.store.Handout(source) }
+func (f *fakeRuntime) PremiumHandout() *domain.Handout       { return f.store.PremiumHandout() }
 func (f *fakeRuntime) Backup(context.Context) map[string]any {
 	return map[string]any{"status": "success"}
 }
 func (f *fakeRuntime) Reload(context.Context) (map[string]any, error) {
 	return map[string]any{"status": "success"}, nil
 }
-func (f *fakeRuntime) Ready(context.Context) manager.Readiness {
-	return manager.Readiness{Ready: true, Status: "ready"}
+func (f *fakeRuntime) Ready(context.Context) domain.Readiness {
+	return domain.Readiness{Ready: true, Status: "ready"}
+}
+func (f *fakeRuntime) Status() domain.StatusView {
+	counters := f.store.Counters()
+	_, active, reserve, premium := f.store.PoolCounts()
+	return domain.StatusView{
+		ActiveProxies: active, ReserveProxies: reserve, PremiumProxies: premium,
+		Guards: f.store.GuardStates(), UnmatchedTotal: counters.Unmatched,
+	}
+}
+func (f *fakeRuntime) Counters() domain.FeedbackCounters {
+	counters := f.store.Counters()
+	return domain.FeedbackCounters{
+		AcceptedSuccess: counters.AcceptedSuccess, AcceptedFailure: counters.AcceptedFailure,
+		AcceptedUnscored: counters.AcceptedUnscored, Unmatched: counters.Unmatched,
+		Duplicate: counters.Duplicate, Mismatch: counters.Mismatch, DedupEvictions: counters.DedupEvictions,
+	}
+}
+func (f *fakeRuntime) BufferStats(now float64) (int, float64) { return f.store.BufferStats(now) }
+func (f *fakeRuntime) ValidationFailureCounts() map[[2]string]int64 {
+	return map[[2]string]int64{}
+}
+func (f *fakeRuntime) Durations() (float64, float64, float64) { return 0, 0, 0 }
+func (f *fakeRuntime) ProcessFeedback(source, proxy string, status int, latency *float64, failureKind, handoutID string) domain.FeedbackResult {
+	return f.store.ProcessFeedback(source, proxy, status, latency, failureKind, handoutID)
+}
+func (f *fakeRuntime) DailyStats(context.Context, string, time.Time, time.Time) (int64, int64, bool, error) {
+	return 0, 0, false, nil
+}
+func (f *fakeRuntime) TimeseriesStats(context.Context, string, time.Time, time.Time) ([]domain.MinuteStat, error) {
+	return nil, nil
+}
+func (f *fakeRuntime) OverviewStats(context.Context, time.Time, time.Time) ([]domain.MinuteStat, error) {
+	return nil, nil
+}
+
+func testBuilder(view state.View) domain.Snapshot {
+	pools := make(map[string]domain.CandidateDraw, len(view.Params.PredefinedSources))
+	for _, source := range view.Params.PredefinedSources {
+		stats := view.Stats[source]
+		topTier := routing.TopTier(stats, view.Active, view.Params.Baseline, view.Params.MaxPoolSize, view.Params.TopTierSize)
+		pools[source] = routing.BuildPool(source, stats, view.Active, view.Reserve, topTier,
+			view.Params.Baseline, view.Params.Shape, view.Now)
+	}
+	active := make(map[string]struct{}, len(view.Active))
+	for proxy := range view.Active {
+		active[proxy] = struct{}{}
+	}
+	return domain.Snapshot{
+		Pools:   pools,
+		Premium: routing.BuildPremiumList(view.Stats, view.Active, view.Params.PremiumMinUsage, view.Params.Baseline, view.Params.PremiumPoolSize),
+		Active:  active,
+		Reserve: append([]string(nil), view.Reserve...),
+	}
 }
 
 func testServer(t *testing.T) (*Server, *state.Store) {
@@ -47,7 +96,7 @@ func testServer(t *testing.T) (*Server, *state.Store) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	params := state.Params{
 		Scoring: scoring.Params{Prior: 0.05, SlowAlpha: 0.12, FastAlpha: 0.3, HalfLife: 24 * time.Hour, RecentLimit: 100},
-		Shape: routing.Shape{
+		Shape: domain.Shape{
 			CandidatePoolSize: 300, ExplorationSlots: 30, SoftmaxTemperature: 14,
 			SelectionStrategy: "uniform", SelectionWeightFloor: 1, TopTierLoadPercentage: 50,
 		},
@@ -56,17 +105,15 @@ func testServer(t *testing.T) (*Server, *state.Store) {
 		PredefinedSources: []string{"default"}, DefaultSource: "default",
 		Outage: state.OutageParams{Enabled: true, WindowSize: 20, WindowMaxSize: 200, MinDistinct: 10, FalsePositive: 0.001, BaselineAlpha: 0.2, HealthyRatio: 0.5, FailureRatio: 0.1, RecoveryRatio: 0.3},
 	}
-	store := state.New(params, logger)
+	store := state.New(params, logger, testBuilder, routing.Draw)
 	clock := 1_000_000.0
 	store.SetClock(func() float64 { return clock })
-	cfg := &config.Config{}
-	cfg.TestVersion = true
-	cfg.Server.AllowedIPs = nil
-	cfg.Server.CORSAllowedOrigins = []string{"https://dash.example"}
-	cfg.SourcePool.MaxFeedbackLatencyMS = 86400000
-	cfg.Sources.Predefined = []string{"default"}
-	cfg.Sources.DefaultSource = "default"
-	return New(&fakeRuntime{cfg: cfg, store: store}, t.TempDir(), logger), store
+	settings := Settings{
+		Sources:              []string{"default"},
+		CORSAllowedOrigins:   []string{"https://dash.example"},
+		MaxFeedbackLatencyMS: 86400000,
+	}
+	return New(&fakeRuntime{settings: settings, store: store}, t.TempDir(), logger), store
 }
 
 func request(server *Server, method, target, remote, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -141,12 +188,13 @@ func TestExternalAccessUsesAllowedIPsAndTrustedProxyChain(t *testing.T) {
 	if got := request(server, http.MethodGet, "/api/sources", "203.0.113.9:1", "", nil).Code; got != http.StatusForbidden {
 		t.Fatalf("unlisted external client = %d, want 403", got)
 	}
-	server.manager.(*fakeRuntime).cfg.Server.AllowedIPs = []net.IP{net.ParseIP("203.0.113.9")}
+	fake := server.service.(*fakeRuntime)
+	fake.settings.AllowedIPs = []net.IP{net.ParseIP("203.0.113.9")}
 	if got := request(server, http.MethodGet, "/api/sources", "203.0.113.9:1", "", nil).Code; got != http.StatusOK {
 		t.Fatalf("allowed external client = %d, want 200", got)
 	}
-	server.manager.(*fakeRuntime).cfg.Server.TrustProxyHeaders = true
-	server.manager.(*fakeRuntime).cfg.Server.TrustedProxyIPs = []net.IP{net.ParseIP("127.0.0.1")}
+	fake.settings.TrustProxyHeaders = true
+	fake.settings.TrustedProxyIPs = []net.IP{net.ParseIP("127.0.0.1")}
 	if got := request(server, http.MethodGet, "/api/sources", "127.0.0.1:1", "", map[string]string{"X-Forwarded-For": "203.0.113.9, 127.0.0.1"}).Code; got != http.StatusOK {
 		t.Fatalf("trusted chain = %d, want 200", got)
 	}

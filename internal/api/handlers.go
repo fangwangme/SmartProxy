@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fangwangme/SmartProxy/internal/state"
+	"github.com/fangwangme/SmartProxy/internal/domain"
 )
 
 func (s *Server) route(writer http.ResponseWriter, request *http.Request, path string) {
@@ -22,7 +22,7 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request, path s
 		if !requireMethod(writer, request, http.MethodGet) {
 			return
 		}
-		readiness := s.manager.Ready(request.Context())
+		readiness := s.service.Ready(request.Context())
 		status := http.StatusOK
 		if !readiness.Ready {
 			status = http.StatusServiceUnavailable
@@ -42,7 +42,7 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request, path s
 		if !requireMethod(writer, request, http.MethodPost) {
 			return
 		}
-		details, err := s.manager.Reload(request.Context())
+		details, err := s.service.Reload(request.Context())
 		if err != nil {
 			s.logger.Error("source reload failed", "error", err)
 			writeJSON(writer, http.StatusInternalServerError, map[string]any{
@@ -60,7 +60,7 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request, path s
 		if !requireMethod(writer, request, http.MethodPost) {
 			return
 		}
-		result := s.manager.Backup(request.Context())
+		result := s.service.Backup(request.Context())
 		status := http.StatusOK
 		if result["status"] != "success" {
 			status = http.StatusInternalServerError
@@ -85,7 +85,7 @@ func (s *Server) route(writer http.ResponseWriter, request *http.Request, path s
 		if !requireMethod(writer, request, http.MethodGet) {
 			return
 		}
-		writeJSON(writer, http.StatusOK, s.manager.DashboardSources())
+		writeJSON(writer, http.StatusOK, s.service.DashboardSources())
 	case "/api/status":
 		if !requireMethod(writer, request, http.MethodGet) {
 			return
@@ -130,7 +130,7 @@ func (s *Server) handleGetProxy(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, http.StatusBadRequest, "Query parameter 'source' is required.")
 		return
 	}
-	handout := s.manager.Handout(source)
+	handout := s.service.Handout(source)
 	if handout == nil {
 		writeError(writer, http.StatusNotFound, "No available proxy for source '"+source+"' at the moment.")
 		return
@@ -149,7 +149,7 @@ func (s *Server) handleGetProxy(writer http.ResponseWriter, request *http.Reques
 }
 
 func (s *Server) handleGetPremiumProxy(writer http.ResponseWriter, request *http.Request) {
-	handout := s.manager.PremiumHandout()
+	handout := s.service.PremiumHandout()
 	if handout == nil {
 		writeError(writer, http.StatusNotFound, "No premium proxy available at the moment.")
 		return
@@ -169,17 +169,17 @@ func (s *Server) handleGetPremiumProxy(writer http.ResponseWriter, request *http
 }
 
 func (s *Server) handleHealth(writer http.ResponseWriter, request *http.Request) {
-	readiness := s.manager.Ready(request.Context())
-	status := s.manager.Store().Status()
+	readiness := s.service.Ready(request.Context())
+	status := s.service.Status()
 	payload := map[string]any{
 		"status":          "degraded",
 		"ready":           readiness.Ready,
 		"dependencies":    readiness.Dependencies,
 		"active_proxies":  status.ActiveProxies,
 		"premium_proxies": status.PremiumProxies,
-		"sources":         len(s.manager.Config().Sources.Predefined),
+		"sources":         len(s.service.Settings().Sources),
 		"is_validating":   status.IsValidating,
-		"version":         s.manager.Version(),
+		"version":         s.service.Version(),
 	}
 	code := http.StatusServiceUnavailable
 	if readiness.Ready {
@@ -190,7 +190,7 @@ func (s *Server) handleHealth(writer http.ResponseWriter, request *http.Request)
 }
 
 func (s *Server) handleStatus(writer http.ResponseWriter) {
-	status := s.manager.Store().Status()
+	status := s.service.Status()
 	guards := make(map[string]any, len(status.Guards))
 	for source, guard := range status.Guards {
 		guards[source] = map[string]any{
@@ -199,7 +199,7 @@ func (s *Server) handleStatus(writer http.ResponseWriter) {
 		}
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{
-		"version":                  s.manager.Version(),
+		"version":                  s.service.Version(),
 		"active_proxies":           status.ActiveProxies,
 		"reserve_proxies":          status.ReserveProxies,
 		"premium_proxies":          status.PremiumProxies,
@@ -243,7 +243,7 @@ func (s *Server) handleFeedback(writer http.ResponseWriter, request *http.Reques
 	var latency *float64
 	if raw, present := fields["response_time_ms"]; present && string(raw) != "null" {
 		value, ok := jsonNumberValue(raw)
-		if !ok || value < 0 || value > float64(s.manager.Config().SourcePool.MaxFeedbackLatencyMS) || math.IsInf(value, 0) || math.IsNaN(value) {
+		if !ok || value < 0 || value > float64(s.service.Settings().MaxFeedbackLatencyMS) || math.IsInf(value, 0) || math.IsNaN(value) {
 			writeError(writer, http.StatusBadRequest,
 				"'response_time_ms' must be a finite, non-negative number of milliseconds no greater than the configured maximum.")
 			return
@@ -270,20 +270,20 @@ func (s *Server) handleFeedback(writer http.ResponseWriter, request *http.Reques
 		handoutID = value
 	}
 
-	result := s.manager.Store().ProcessFeedback(source, proxy, status, latency, failureKind, handoutID)
+	result := s.service.ProcessFeedback(source, proxy, status, latency, failureKind, handoutID)
 	switch result.Outcome {
-	case state.FeedbackUnscored:
+	case domain.FeedbackUnscored:
 		writeJSON(writer, http.StatusOK, map[string]any{
 			"message": "Feedback received; status not scored.",
 			"scored":  false,
 			"hint":    "Use 100 (fetched) or 7 (fetched, no data) for success and 4 for failure.",
 		})
-	case state.FeedbackDuplicate:
+	case domain.FeedbackDuplicate:
 		writeJSON(writer, http.StatusOK, map[string]any{
 			"message":   "Feedback already processed.",
 			"duplicate": true,
 		})
-	case state.FeedbackMismatch:
+	case domain.FeedbackMismatch:
 		writeError(writer, http.StatusBadRequest, "'handout_id' does not name a handout of this source and proxy.")
 	default:
 		writeJSON(writer, http.StatusOK, map[string]any{"message": "Feedback received."})

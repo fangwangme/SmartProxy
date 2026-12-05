@@ -14,11 +14,6 @@ import (
 	"time"
 
 	"golang.org/x/net/netutil"
-
-	"github.com/fangwangme/SmartProxy/internal/config"
-	"github.com/fangwangme/SmartProxy/internal/manager"
-	"github.com/fangwangme/SmartProxy/internal/state"
-	"github.com/fangwangme/SmartProxy/internal/storage"
 )
 
 var internalRoutes = map[string]bool{
@@ -45,24 +40,9 @@ var loopbackRanges = []netip.Prefix{
 	netip.MustParsePrefix("::1/128"),
 }
 
-// Runtime is the manager surface the HTTP layer reads.
-type Runtime interface {
-	Config() *config.Config
-	Version() string
-	Store() *state.Store
-	DB() *storage.DB
-	DashboardSources() []string
-	Ready(context.Context) manager.Readiness
-	Handout(string) *state.Handout
-	PremiumHandout() *state.Handout
-	Backup(context.Context) map[string]any
-	Reload(context.Context) (map[string]any, error)
-	PendingJobs() map[string]bool
-}
-
 // Server is the HTTP front end.
 type Server struct {
-	manager   Runtime
+	service   Service
 	logger    *slog.Logger
 	staticDir string
 	http      *http.Server
@@ -70,8 +50,8 @@ type Server struct {
 }
 
 // New builds a server. staticDir is .local/dist.
-func New(m Runtime, staticDir string, logger *slog.Logger) *Server {
-	return &Server{manager: m, logger: logger, staticDir: staticDir}
+func New(service Service, staticDir string, logger *slog.Logger) *Server {
+	return &Server{service: service, logger: logger, staticDir: staticDir}
 }
 
 // Handler returns the complete middleware and routing stack.
@@ -81,9 +61,9 @@ func (s *Server) Handler() http.Handler {
 		defer s.inflight.Done()
 		writer.Header().Set("X-Server-Time", time.Now().Format("2006-01-02T15:04:05-07:00"))
 		path := normalizePath(request.URL.Path)
-		cfg := s.manager.Config()
+		settings := s.service.Settings()
 
-		s.applyCORS(writer, request, path, cfg.Server.CORSAllowedOrigins)
+		s.applyCORS(writer, request, path, settings.CORSAllowedOrigins)
 		if request.Method == http.MethodOptions && strings.HasPrefix(path, "/api/") {
 			writer.WriteHeader(http.StatusNoContent)
 			return
@@ -96,7 +76,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		} else {
-			if !s.externalAllowed(writer, request, cfg.Server.AllowedIPs, cfg.Server.TrustProxyHeaders, cfg.Server.TrustedProxyIPs) {
+			if !s.externalAllowed(writer, request, settings.AllowedIPs, settings.TrustProxyHeaders, settings.TrustedProxyIPs) {
 				return
 			}
 			if path == "/feedback" {

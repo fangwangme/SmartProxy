@@ -10,9 +10,20 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/fangwangme/SmartProxy/internal/config"
 	"github.com/fangwangme/SmartProxy/internal/domain"
 )
+
+// Config is the [fetcher] section.
+type Config struct {
+	ConnectTimeout      time.Duration
+	TotalTimeout        time.Duration
+	Retries             int
+	RetryDelay          time.Duration
+	BackoffBase         time.Duration
+	BackoffMax          time.Duration
+	BackoffTransientMax time.Duration
+	MaxResponseBytes    int64
+}
 
 // Error is a fetch failure tagged with how long it is worth waiting.
 type Error struct {
@@ -24,13 +35,13 @@ func (e *Error) Error() string { return e.Message }
 
 // Fetcher downloads one list at a time.
 type Fetcher struct {
-	cfg    config.FetcherConfig
+	cfg    Config
 	client *http.Client
 }
 
 // New builds a fetcher that honours the environment's proxy settings, as the
 // curl it replaces did.
-func New(cfg config.FetcherConfig) *Fetcher {
+func New(cfg Config) *Fetcher {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = http.ProxyFromEnvironment
 	transport.DialContext = (&net.Dialer{Timeout: cfg.ConnectTimeout, KeepAlive: 30 * time.Second}).DialContext
@@ -155,7 +166,7 @@ func trimLine(value string) string {
 }
 
 // Backoff is the exponential source backoff, capped by failure class.
-func Backoff(cfg config.FetcherConfig, failures int, transient bool) time.Duration {
+func Backoff(cfg Config, failures int, transient bool) time.Duration {
 	cap := cfg.BackoffMax
 	if transient {
 		cap = cfg.BackoffTransientMax

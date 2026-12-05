@@ -19,7 +19,7 @@ func TestSmallPoolKeepsProportionalExploration(t *testing.T) {
 		active[proxy] = struct{}{}
 		stats[proxy] = &domain.ProxyStat{Score: 5}
 	}
-	shape := Shape{CandidatePoolSize: 300, ExplorationSlots: 30, SoftmaxTemperature: 14, SelectionStrategy: "uniform"}
+	shape := domain.Shape{CandidatePoolSize: 300, ExplorationSlots: 30, SoftmaxTemperature: 14, SelectionStrategy: "uniform"}
 	draw := BuildPool("source", stats, active, nil, nil, 5, shape, 1000)
 	if len(draw.Ranked) != 10 || len(draw.Exploring) != 1 {
 		t.Fatalf("11 visible with pool 300 / exploration 30: ranked=%d exploring=%d, want 10/1",
@@ -37,7 +37,7 @@ func TestSmallPoolSingleProxyIsRanked(t *testing.T) {
 	proxy := proxyURL(0)
 	stats := map[string]*domain.ProxyStat{proxy: {Score: 5}}
 	active := map[string]struct{}{proxy: {}}
-	shape := Shape{CandidatePoolSize: 300, ExplorationSlots: 30, SoftmaxTemperature: 14, SelectionStrategy: "uniform"}
+	shape := domain.Shape{CandidatePoolSize: 300, ExplorationSlots: 30, SoftmaxTemperature: 14, SelectionStrategy: "uniform"}
 	draw := BuildPool("source", stats, active, nil, nil, 5, shape, 1000)
 	if len(draw.Ranked) != 1 || len(draw.Exploring) != 0 {
 		t.Fatalf("single proxy: ranked=%d exploring=%d, want 1/0", len(draw.Ranked), len(draw.Exploring))
@@ -52,7 +52,7 @@ func TestExplorationAtOrAbovePoolSizeFillsByRotation(t *testing.T) {
 		active[proxy] = struct{}{}
 		stats[proxy] = &domain.ProxyStat{Score: 5}
 	}
-	shape := Shape{CandidatePoolSize: 3, ExplorationSlots: 3, SoftmaxTemperature: 14, SelectionStrategy: "uniform"}
+	shape := domain.Shape{CandidatePoolSize: 3, ExplorationSlots: 3, SoftmaxTemperature: 14, SelectionStrategy: "uniform"}
 	draw := BuildPool("source", stats, active, nil, nil, 5, shape, 1000)
 	if len(draw.Ranked) != 0 || len(draw.Exploring) != 3 {
 		t.Fatalf("exploration >= pool size: ranked=%d exploring=%d, want 0/3", len(draw.Ranked), len(draw.Exploring))
@@ -67,7 +67,7 @@ func TestRankingPrefersScoreThenLiveSet(t *testing.T) {
 		reserve: {Score: 5},
 	}
 	active := map[string]struct{}{live: {}}
-	shape := Shape{CandidatePoolSize: 2, ExplorationSlots: 0, SoftmaxTemperature: 14, SelectionStrategy: "uniform"}
+	shape := domain.Shape{CandidatePoolSize: 2, ExplorationSlots: 0, SoftmaxTemperature: 14, SelectionStrategy: "uniform"}
 	draw := BuildPool("source", stats, active, []string{reserve}, nil, 5, shape, 1000)
 	if len(draw.Ranked) != 2 || draw.Ranked[0] != live {
 		t.Fatalf("tie order = %v, want the live proxy first", draw.Ranked)

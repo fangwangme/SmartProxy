@@ -35,7 +35,6 @@ func (s *Store) PrepareFlush(includeCurrent bool, now float64) (string, []Minute
 		}
 	}
 	if len(records) == 0 {
-		s.lastFlushSuccess = &now
 		return "", nil
 	}
 	s.flushPending = &flushPending{id: newFlushID(), records: records}
@@ -67,7 +66,6 @@ func (s *Store) CommitFlush(records []MinuteRecord, now float64) {
 		}
 	}
 	s.flushPending = nil
-	s.lastFlushSuccess = &now
 }
 
 // BufferStats reports the queued minute aggregates and the oldest one's age.

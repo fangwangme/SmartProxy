@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/net/proxy"
 
-	"github.com/fangwangme/SmartProxy/internal/storage"
+	"github.com/fangwangme/SmartProxy/internal/domain"
 )
 
 // Config is one batch's validation settings, read once when the batch starts.
@@ -65,13 +65,13 @@ type Metadata struct {
 }
 
 // Validate checks every proxy concurrently, bounded by Workers.
-func (v *Validator) Validate(ctx context.Context, rows []storage.ProxyRow, onTargetFailure func(targetIndex int, kind string), onResult func(Result)) ([]Result, Metadata) {
+func (v *Validator) Validate(ctx context.Context, rows []domain.ValidationCandidate, onTargetFailure func(targetIndex int, kind string), onResult func(Result)) ([]Result, Metadata) {
 	results := make([]Result, len(rows))
 	semaphore := make(chan struct{}, v.cfg.Workers)
 	var wait sync.WaitGroup
 	for index, row := range rows {
 		wait.Add(1)
-		go func(index int, row storage.ProxyRow) {
+		go func(index int, row domain.ValidationCandidate) {
 			defer wait.Done()
 			select {
 			case semaphore <- struct{}{}:
@@ -125,7 +125,7 @@ func (v *Validator) Validate(ctx context.Context, rows []storage.ProxyRow, onTar
 	return results, metadata
 }
 
-func (v *Validator) validateProxy(parent context.Context, row storage.ProxyRow) Result {
+func (v *Validator) validateProxy(parent context.Context, row domain.ValidationCandidate) Result {
 	ctx, cancel := context.WithTimeout(parent, v.cfg.Timeout)
 	defer cancel()
 	result := Result{ID: row.ID}
@@ -201,10 +201,10 @@ func (v *Validator) validateProxy(parent context.Context, row storage.ProxyRow) 
 	return result
 }
 
-func (v *Validator) requestTarget(ctx context.Context, row storage.ProxyRow, target string) error {
-	proxyURL := url.URL{Scheme: row.Protocol, Host: net.JoinHostPort(row.IP, strconv.Itoa(row.Port))}
+func (v *Validator) requestTarget(ctx context.Context, row domain.ValidationCandidate, target string) error {
+	proxyURL := url.URL{Scheme: row.Proxy.Protocol, Host: net.JoinHostPort(row.Proxy.IP, strconv.Itoa(row.Proxy.Port))}
 	var transport *http.Transport
-	switch row.Protocol {
+	switch row.Proxy.Protocol {
 	case "http", "https":
 		transport = &http.Transport{
 			Proxy:             http.ProxyURL(&proxyURL),
@@ -224,7 +224,7 @@ func (v *Validator) requestTarget(ctx context.Context, row storage.ProxyRow, tar
 			DisableKeepAlives: true,
 		}
 	default:
-		return fmt.Errorf("unsupported proxy protocol %q", row.Protocol)
+		return fmt.Errorf("unsupported proxy protocol %q", row.Proxy.Protocol)
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
@@ -283,10 +283,10 @@ func failureKind(err error) string {
 	return "connection"
 }
 
-func (v *Validator) socksDialer(ctx context.Context, row storage.ProxyRow) (func(context.Context, string, string) (net.Conn, error), error) {
-	proxyAddress := net.JoinHostPort(row.IP, strconv.Itoa(row.Port))
+func (v *Validator) socksDialer(ctx context.Context, row domain.ValidationCandidate) (func(context.Context, string, string) (net.Conn, error), error) {
+	proxyAddress := net.JoinHostPort(row.Proxy.IP, strconv.Itoa(row.Proxy.Port))
 	direct := &net.Dialer{Timeout: v.cfg.ConnectTimeout}
-	if row.Protocol == "socks5" {
+	if row.Proxy.Protocol == "socks5" {
 		base, err := proxy.SOCKS5("tcp", proxyAddress, nil, direct)
 		if err != nil {
 			return nil, err

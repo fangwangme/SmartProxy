@@ -1,4 +1,4 @@
-package manager
+package app
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"github.com/fangwangme/SmartProxy/internal/fetcher"
 )
 
-func (m *Manager) runFetch(ctx context.Context, job *fetchJob) {
+func (m *App) runFetch(ctx context.Context, job *fetchJob) {
 	started := time.Now()
 	m.jobsMu.Lock()
 	url := job.URL
@@ -68,13 +68,13 @@ func (m *Manager) runFetch(ctx context.Context, job *fetchJob) {
 	}
 }
 
-func (m *Manager) fetchFailed(ctx context.Context, job *fetchJob, fetchErr error) {
+func (m *App) fetchFailed(ctx context.Context, job *fetchJob, fetchErr error) {
 	cfg := m.Config()
 	transient := fetcher.IsTransient(fetchErr)
 	m.jobsMu.Lock()
 	job.failureCount++
 	failures := job.failureCount
-	backoff := fetcher.Backoff(cfg.Fetcher, failures, transient)
+	backoff := fetcher.Backoff(fetcherConfig(cfg.Fetcher), failures, transient)
 	nextAttempt := time.Now().Add(backoff)
 	job.nextRun = nextAttempt
 	m.jobsMu.Unlock()
@@ -94,22 +94,18 @@ func (m *Manager) fetchFailed(ctx context.Context, job *fetchJob, fetchErr error
 		"backoff_s", backoff.Seconds(), "error", fetchErr)
 }
 
-func (m *Manager) syncFromDB(ctx context.Context) error {
+func (m *App) syncFromDB(ctx context.Context) error {
 	active, err := m.db.GetActiveProxies(ctx)
 	if err != nil {
 		return fmt.Errorf("active proxy query: %w", err)
 	}
 	reserve := m.composeReserve(ctx, active)
-	infos := m.store.ApplySync(active, reserve, nowSeconds())
-	for _, info := range infos {
-		m.logger.Info("source synced",
-			"source", info.Source, "visible", info.Visible,
-			"ranked", info.Ranked, "exploring", info.Exploring, "top_score", info.TopScore)
-	}
+	snapshot := m.store.ApplySync(active, reserve, nowSeconds())
+	m.logPools("source synced", snapshot)
 	return nil
 }
 
-func (m *Manager) publishReserve(ctx context.Context) error {
+func (m *App) publishReserve(ctx context.Context) error {
 	active := map[string]struct{}{}
 	if snapshot := m.store.Snapshot(); snapshot != nil {
 		for proxy := range snapshot.Active {
@@ -117,16 +113,12 @@ func (m *Manager) publishReserve(ctx context.Context) error {
 		}
 	}
 	reserve := m.composeReserve(ctx, active)
-	infos := m.store.PublishReserve(reserve, nowSeconds())
-	for _, info := range infos {
-		m.logger.Info("candidate pool rebuilt",
-			"source", info.Source, "visible", info.Visible,
-			"ranked", info.Ranked, "exploring", info.Exploring, "top_score", info.TopScore)
-	}
+	snapshot := m.store.PublishReserve(reserve, nowSeconds())
+	m.logPools("candidate pool rebuilt", snapshot)
 	return nil
 }
 
-func (m *Manager) composeReserve(ctx context.Context, active map[string]struct{}) []string {
+func (m *App) composeReserve(ctx context.Context, active map[string]struct{}) []string {
 	page, err := m.db.GetReserveProxies(ctx, m.largestPoolSize())
 	if err != nil {
 		m.logger.Warn("reserve proxy query failed; keeping the previous reserve", "error", err)

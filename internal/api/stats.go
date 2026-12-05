@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/fangwangme/SmartProxy/internal/storage"
+	"github.com/fangwangme/SmartProxy/internal/domain"
 )
 
 var validIntervals = map[int]bool{1: true, 2: true, 5: true, 15: true, 60: true}
@@ -75,7 +75,7 @@ func (s *Server) handleDailyStats(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, http.StatusBadRequest, "Invalid date format. Use YYYY-MM-DD.")
 		return
 	}
-	success, failure, found, err := s.manager.DB().GetDailyStats(request.Context(), source, start, end)
+	success, failure, found, err := s.service.DailyStats(request.Context(), source, start, end)
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "Statistics backend unavailable.")
 		return
@@ -113,7 +113,7 @@ func (s *Server) handleTimeseries(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, http.StatusBadRequest, "Invalid date format. Use YYYY-MM-DD.")
 		return
 	}
-	rows, err := s.manager.DB().GetTimeseriesStats(request.Context(), source, start, end)
+	rows, err := s.service.TimeseriesStats(request.Context(), source, start, end)
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "Statistics backend unavailable.")
 		return
@@ -137,12 +137,12 @@ func (s *Server) handleOverview(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, http.StatusBadRequest, "Invalid date format. Use YYYY-MM-DD.")
 		return
 	}
-	rows, err := s.manager.DB().GetOverviewStats(request.Context(), start, end)
+	rows, err := s.service.OverviewStats(request.Context(), start, end)
 	if err != nil {
 		writeError(writer, http.StatusServiceUnavailable, "Statistics backend unavailable.")
 		return
 	}
-	bySource := map[string][]storage.MinuteStat{}
+	bySource := map[string][]domain.MinuteStat{}
 	for _, row := range rows {
 		bySource[row.Source] = append(bySource[row.Source], row)
 	}
@@ -152,7 +152,7 @@ func (s *Server) handleOverview(writer http.ResponseWriter, request *http.Reques
 	}
 	sort.Strings(observed)
 	if len(observed) == 0 {
-		observed = s.manager.DashboardSources()
+		observed = s.service.DashboardSources()
 		sort.Strings(observed)
 	}
 	payload := make([]overviewSource, 0, len(observed))
@@ -177,7 +177,7 @@ func (s *Server) handleOverview(writer http.ResponseWriter, request *http.Reques
 	writeJSON(writer, http.StatusOK, map[string]any{"sources": payload})
 }
 
-func aggregateSlots(start, end time.Time, interval int, rows []storage.MinuteStat) []timeseriesPoint {
+func aggregateSlots(start, end time.Time, interval int, rows []domain.MinuteStat) []timeseriesPoint {
 	step := time.Duration(interval) * time.Minute
 	slotCount := int(end.Sub(start) / step)
 	if slotCount <= 0 {

@@ -16,13 +16,20 @@ import (
 const fixtureNow = 1_765_000_000.0
 
 func testRestoreParams() RestoreParams {
+	params := scoring.Params{
+		Prior:       0.05,
+		SlowAlpha:   0.12,
+		FastAlpha:   0.30,
+		HalfLife:    24 * time.Hour,
+		RecentLimit: 100,
+	}
 	return RestoreParams{
-		Scoring: scoring.Params{
-			Prior:       0.05,
-			SlowAlpha:   0.12,
-			FastAlpha:   0.30,
-			HalfLife:    24 * time.Hour,
-			RecentLimit: 100,
+		Prior: params.Prior,
+		AgeTo: func(stat *domain.ProxyStat, at float64) {
+			scoring.AgeTo(stat, params, at)
+		},
+		Replay: func(stat *domain.ProxyStat, results []domain.Result, at float64) {
+			scoring.Replay(stat, params, results, at)
 		},
 		MaxLatencyMS: 86400000,
 		RecentLimit:  100,

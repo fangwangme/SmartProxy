@@ -4,28 +4,20 @@ import (
 	"strconv"
 
 	"github.com/fangwangme/SmartProxy/internal/domain"
-	"github.com/fangwangme/SmartProxy/internal/routing"
 	"github.com/fangwangme/SmartProxy/internal/scoring"
 )
 
-// FeedbackOutcome is what the HTTP layer reports to the client.
-type FeedbackOutcome int
+// FeedbackOutcome and FeedbackResult are the domain wire outcomes.
+type FeedbackOutcome = domain.FeedbackOutcome
 
 const (
-	// FeedbackAccepted means the report was scored.
-	FeedbackAccepted FeedbackOutcome = iota
-	// FeedbackUnscored means the status is outside the protocol.
-	FeedbackUnscored
-	// FeedbackDuplicate means this handout id was already reported.
-	FeedbackDuplicate
-	// FeedbackMismatch means the handout id names another source or proxy.
-	FeedbackMismatch
+	FeedbackAccepted  = domain.FeedbackAccepted
+	FeedbackUnscored  = domain.FeedbackUnscored
+	FeedbackDuplicate = domain.FeedbackDuplicate
+	FeedbackMismatch  = domain.FeedbackMismatch
 )
 
-// FeedbackResult is the outcome of one report.
-type FeedbackResult struct {
-	Outcome FeedbackOutcome
-}
+type FeedbackResult = domain.FeedbackResult
 
 // ProcessFeedback scores one report. The API boundary has already validated
 // the wire types; this function owns every reputation decision.
@@ -160,7 +152,7 @@ func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float
 		premiumChanged = premiumChanged || removed
 	}
 	if premiumChanged {
-		s.publishLocked()
+		s.publishPremiumLocked()
 	}
 	return FeedbackResult{Outcome: FeedbackAccepted}
 }
@@ -219,7 +211,7 @@ func (s *Store) applyFeedbackLocked(reportingSource, source, proxy string, stat 
 	stat.LastFeedbackTS = &now
 	oldScore := stat.Score
 	scoring.Update(stat, s.p.Scoring, success, now)
-	if !routing.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
+	if !domain.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
 		if s.removePremiumLocked(reportingSource, source, proxy) {
 			return true
 		}
@@ -236,7 +228,7 @@ func (s *Store) removePremiumLocked(reportingSource, source, proxy string) bool 
 	if s.premiumByProxy[proxy] != source {
 		return false
 	}
-	var removed routing.PremiumEntry
+	var removed domain.PremiumEntry
 	found := false
 	kept := s.premium[:0]
 	for _, entry := range s.premium {

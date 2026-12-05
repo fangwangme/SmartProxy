@@ -8,23 +8,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fangwangme/SmartProxy/internal/state"
+	"github.com/fangwangme/SmartProxy/internal/domain"
 )
 
 func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request) {
-	store := s.manager.Store()
-	status := store.Status()
-	counters := store.Counters()
-	cfg := s.manager.Config()
+	status := s.service.Status()
+	counters := s.service.Counters()
 	totalRequests := counters.AcceptedSuccess + counters.AcceptedFailure
 	successRate := 0.0
 	if totalRequests > 0 {
 		successRate = float64(counters.AcceptedSuccess) / float64(totalRequests) * 100
 	}
-	backupDuration, lockHold, planRefresh := store.Durations()
-	pending := s.manager.PendingJobs()
+	backupDuration, lockHold, planRefresh := s.service.Durations()
+	pending := s.service.PendingJobs()
 	now := float64(nowUnix())
-	entries, oldestAge := store.BufferStats(now)
+	entries, oldestAge := s.service.BufferStats(now)
 
 	var builder strings.Builder
 	writeMetric := func(name, help, kind, value string) {
@@ -32,7 +30,7 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 	}
 	writeMetric("smartproxy_active_proxies", "Number of active proxies", "gauge", strconv.Itoa(status.ActiveProxies))
 	writeMetric("smartproxy_premium_proxies", "Number of premium proxies", "gauge", strconv.Itoa(status.PremiumProxies))
-	writeMetric("smartproxy_sources_total", "Number of configured sources", "gauge", strconv.Itoa(len(cfg.Sources.Predefined)))
+	writeMetric("smartproxy_sources_total", "Number of configured sources", "gauge", strconv.Itoa(len(s.service.Settings().Sources)))
 	fmt.Fprintf(&builder, "# HELP smartproxy_feedback_accepted_total Accepted feedback requests\n# TYPE smartproxy_feedback_accepted_total counter\n")
 	fmt.Fprintf(&builder, "smartproxy_feedback_accepted_total{outcome=\"success\"} %d\n", counters.AcceptedSuccess)
 	fmt.Fprintf(&builder, "smartproxy_feedback_accepted_total{outcome=\"failure\"} %d\n", counters.AcceptedFailure)
@@ -56,7 +54,7 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 		fmt.Fprintf(&builder, "smartproxy_source_outage_guard_paused_updates_total{source=\"%s\"} %d\n", prometheusLabel(source), status.Guards[source].PausedUpdates)
 	}
 	fmt.Fprintf(&builder, "\n# HELP smartproxy_validation_target_failures_total Validation target failures by class\n# TYPE smartproxy_validation_target_failures_total counter\n")
-	failures := store.ValidationFailureCounts()
+	failures := s.service.ValidationFailureCounts()
 	keys := make([][2]string, 0, len(failures))
 	for key := range failures {
 		keys = append(keys, key)
@@ -87,7 +85,7 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 	_, _ = writer.Write([]byte(builder.String()))
 }
 
-func sortedGuardSources(guards map[string]state.GuardStatus) []string {
+func sortedGuardSources(guards map[string]domain.GuardStatus) []string {
 	sources := make([]string, 0, len(guards))
 	for source := range guards {
 		sources = append(sources, source)

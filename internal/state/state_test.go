@@ -22,7 +22,7 @@ func testParams() Params {
 			HalfLife:    24 * time.Hour,
 			RecentLimit: 100,
 		},
-		Shape: routing.Shape{
+		Shape: domain.Shape{
 			CandidatePoolSize:     300,
 			ExplorationSlots:      30,
 			SoftmaxTemperature:    14,
@@ -55,10 +55,30 @@ func testParams() Params {
 	}
 }
 
+func testBuilder(view View) domain.Snapshot {
+	pools := make(map[string]domain.CandidateDraw, len(view.Params.PredefinedSources))
+	for _, source := range view.Params.PredefinedSources {
+		stats := view.Stats[source]
+		topTier := routing.TopTier(stats, view.Active, view.Params.Baseline, view.Params.MaxPoolSize, view.Params.TopTierSize)
+		pools[source] = routing.BuildPool(source, stats, view.Active, view.Reserve, topTier,
+			view.Params.Baseline, view.Params.Shape, view.Now)
+	}
+	active := make(map[string]struct{}, len(view.Active))
+	for proxy := range view.Active {
+		active[proxy] = struct{}{}
+	}
+	return domain.Snapshot{
+		Pools:   pools,
+		Premium: routing.BuildPremiumList(view.Stats, view.Active, view.Params.PremiumMinUsage, view.Params.Baseline, view.Params.PremiumPoolSize),
+		Active:  active,
+		Reserve: append([]string(nil), view.Reserve...),
+	}
+}
+
 func testStore(t *testing.T) (*Store, *float64) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	store := New(testParams(), logger)
+	store := New(testParams(), logger, testBuilder, routing.Draw)
 	clock := 1_000_000.0
 	store.SetClock(func() float64 { return clock })
 	return store, &clock
@@ -191,7 +211,7 @@ func TestOutageRollbackCoversEverySourceAndPremium(t *testing.T) {
 			store.ProcessFeedback("source1", proxy, 4, nil, "dead", "")
 		}
 	}
-	if !store.Status().Guards["source1"].Active {
+	if !store.GuardStates()["source1"].Active {
 		t.Fatal("source1 guard did not activate")
 	}
 	if got := statsFingerprint(store, "source2"); !reflect.DeepEqual(got, beforeSource2) {
@@ -227,7 +247,7 @@ func TestDeadReportNeverMutatesSourceWithActiveGuard(t *testing.T) {
 			store.ProcessFeedback("source1", proxy, 4, nil, "dead", "")
 		}
 	}
-	if !store.Status().Guards["source1"].Active {
+	if !store.GuardStates()["source1"].Active {
 		t.Fatal("source1 guard did not activate")
 	}
 	for round := 0; round < 2; round++ {
@@ -235,7 +255,7 @@ func TestDeadReportNeverMutatesSourceWithActiveGuard(t *testing.T) {
 			feed(store, "source1", proxy, 100)
 		}
 	}
-	if store.Status().Guards["source1"].Active {
+	if store.GuardStates()["source1"].Active {
 		t.Fatal("source1 guard did not recover")
 	}
 
@@ -250,7 +270,7 @@ func TestDeadReportNeverMutatesSourceWithActiveGuard(t *testing.T) {
 			store.ProcessFeedback("source2", proxy, 4, nil, "dead", "")
 		}
 	}
-	if !store.Status().Guards["source2"].Active {
+	if !store.GuardStates()["source2"].Active {
 		t.Fatal("source2 guard did not activate")
 	}
 	before := statsFingerprint(store, "source2")

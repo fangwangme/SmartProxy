@@ -1,4 +1,4 @@
-package manager
+package app
 
 import (
 	"context"
@@ -30,7 +30,7 @@ const (
 
 func fetchTaskName(name string) string { return "fetch:" + name }
 
-func (m *Manager) loadJobs(cfg *config.Config) {
+func (m *App) loadJobs(cfg *config.Config) {
 	var backoff map[string]storage.BackoffState
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	states, err := m.db.GetSourceBackoffStates(ctx)
@@ -64,7 +64,7 @@ func (m *Manager) loadJobs(cfg *config.Config) {
 	m.logger.Info("loaded proxy source fetcher jobs", "count", len(jobs))
 }
 
-func (m *Manager) wireScheduler(start time.Time) {
+func (m *App) wireScheduler(start time.Time) {
 	cfg := m.Config()
 	m.scheduler.Add(validationTask, cfg.Scheduler.ValidationInterval, start.Add(cfg.Scheduler.ValidationInterval), m.runValidation)
 	m.scheduler.Add(flushTask, cfg.Scheduler.StatsFlushInterval, start.Add(cfg.Scheduler.StatsFlushInterval), m.runFlush)
@@ -85,19 +85,21 @@ func (m *Manager) wireScheduler(start time.Time) {
 	}
 }
 
-func (m *Manager) runFlush(ctx context.Context) {
+func (m *App) runFlush(ctx context.Context) {
 	m.Flush(ctx, false)
 }
 
-func (m *Manager) runPoolRefresh(ctx context.Context) {
+func (m *App) runPoolRefresh(ctx context.Context) {
+	started := time.Now()
 	m.store.RefreshPools(float64(time.Now().UnixNano()) / float64(time.Second))
+	m.setPlanRefreshDuration(time.Since(started).Seconds())
 }
 
-func (m *Manager) runSourceRefresh(ctx context.Context) {
+func (m *App) runSourceRefresh(ctx context.Context) {
 	m.refreshDashboardSources(ctx)
 }
 
-func (m *Manager) runBackup(ctx context.Context) {
+func (m *App) runBackup(ctx context.Context) {
 	if m.shuttingDown.Load() {
 		return
 	}
@@ -106,7 +108,7 @@ func (m *Manager) runBackup(ctx context.Context) {
 	m.Backup(backupCtx)
 }
 
-func (m *Manager) refreshDashboardSources(ctx context.Context) {
+func (m *App) refreshDashboardSources(ctx context.Context) {
 	names, err := m.db.GetDistinctSources(ctx)
 	if err != nil {
 		m.logger.Warn("dashboard source refresh failed; keeping the previous cache", "error", err)
@@ -143,7 +145,7 @@ func (m *Manager) refreshDashboardSources(ctx context.Context) {
 	m.logger.Info("dashboard sources refreshed", "count", len(sources))
 }
 
-func (m *Manager) largestPoolSize() int {
+func (m *App) largestPoolSize() int {
 	cfg := m.Config()
 	largest := cfg.SourcePool.CandidatePoolSize
 	for _, override := range cfg.SourcePool.Overrides {
@@ -159,6 +161,6 @@ func jobIdentityMatches(left, right *fetchJob) bool {
 }
 
 // PendingJobs reports scheduler single-flight state for metrics.
-func (m *Manager) PendingJobs() map[string]bool {
+func (m *App) PendingJobs() map[string]bool {
 	return m.scheduler.Pending()
 }

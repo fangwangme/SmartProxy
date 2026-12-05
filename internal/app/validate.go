@@ -1,4 +1,4 @@
-package manager
+package app
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/fangwangme/SmartProxy/internal/config"
+	"github.com/fangwangme/SmartProxy/internal/domain"
 	"github.com/fangwangme/SmartProxy/internal/storage"
 	"github.com/fangwangme/SmartProxy/internal/validator"
 )
@@ -16,7 +17,7 @@ type batchCounts struct {
 	supplemented int
 }
 
-func (m *Manager) runValidation(ctx context.Context) {
+func (m *App) runValidation(ctx context.Context) {
 	cfg := m.Config()
 	rows, counts, err := m.collectBatch(ctx, cfg)
 	if err != nil {
@@ -30,8 +31,8 @@ func (m *Manager) runValidation(ctx context.Context) {
 		}
 		return
 	}
-	m.store.SetValidating(true)
-	defer m.store.SetValidating(false)
+	m.SetValidating(true)
+	defer m.SetValidating(false)
 	started := time.Now()
 	batchStart := started
 	m.logger.Info("validation batch starting",
@@ -40,7 +41,7 @@ func (m *Manager) runValidation(ctx context.Context) {
 
 	lookup := make(map[int64]string, len(rows))
 	for _, row := range rows {
-		lookup[row.ID] = row.URL()
+		lookup[row.ID] = row.Proxy.URL()
 	}
 	v := validator.New(validator.Config{
 		Targets:            cfg.Validator.Targets,
@@ -57,7 +58,7 @@ func (m *Manager) runValidation(ctx context.Context) {
 	go m.commitValidationChunks(resultsCh, committerDone, batchStart, cfg, lookup, commitState)
 
 	results, metadata := v.Validate(ctx, rows, func(targetIndex int, kind string) {
-		m.store.RecordValidationFailure(targetIndex, kind)
+		m.RecordValidationFailure(targetIndex, kind)
 	}, func(result validator.Result) {
 		resultsCh <- result
 	})
@@ -85,7 +86,7 @@ func (m *Manager) runValidation(ctx context.Context) {
 			"healthy_targets", metadata.HealthyTargets)
 	}
 	if commitState.committed {
-		m.store.SetValidationResult(nowSeconds(), metadata.QuorumHealthy)
+		m.SetValidationResult(nowSeconds(), metadata.QuorumHealthy)
 	}
 
 	passRate := 0.0
@@ -131,7 +132,7 @@ type validationCommitState struct {
 	recordedFailures map[int64]struct{}
 }
 
-func (m *Manager) commitValidationChunks(results <-chan validator.Result, done chan<- struct{}, batchStart time.Time, cfg *config.Config, lookup map[int64]string, state *validationCommitState) {
+func (m *App) commitValidationChunks(results <-chan validator.Result, done chan<- struct{}, batchStart time.Time, cfg *config.Config, lookup map[int64]string, state *validationCommitState) {
 	defer close(done)
 	var pending []validator.Result
 	ticker := time.NewTicker(5 * time.Second)
@@ -198,7 +199,7 @@ func (m *Manager) commitValidationChunks(results <-chan validator.Result, done c
 	}
 }
 
-func (m *Manager) collectBatch(ctx context.Context, cfg *config.Config) ([]storage.ProxyRow, batchCounts, error) {
+func (m *App) collectBatch(ctx context.Context, cfg *config.Config) ([]domain.ValidationCandidate, batchCounts, error) {
 	counts := batchCounts{}
 	limit := cfg.Validator.BatchLimit
 	newBudget := int(float64(limit) * cfg.Validator.NewProxyRatio)
@@ -233,9 +234,9 @@ func (m *Manager) collectBatch(ctx context.Context, cfg *config.Config) ([]stora
 	counts.newProxies = len(newProxies)
 	counts.revalidated = len(revalidate)
 
-	batch := make([]storage.ProxyRow, 0, len(newProxies)+len(revalidate))
+	batch := make([]domain.ValidationCandidate, 0, len(newProxies)+len(revalidate))
 	seen := map[int64]struct{}{}
-	for _, row := range append(append([]storage.ProxyRow(nil), newProxies...), revalidate...) {
+	for _, row := range append(append([]domain.ValidationCandidate(nil), newProxies...), revalidate...) {
 		if _, duplicate := seen[row.ID]; duplicate {
 			continue
 		}

@@ -4,7 +4,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/fangwangme/SmartProxy/internal/routing"
+	"github.com/fangwangme/SmartProxy/internal/domain"
 )
 
 func (s *Store) guardFor(source string) *guard {
@@ -88,7 +88,7 @@ func (s *Store) observeOutageLocked(source, proxy string, success bool, now floa
 		s.logger.Error("source outage guard activated",
 			"source", source, "success_ratio", ratio, "baseline", baseline,
 			"distinct_proxies", distinct, "window", len(window), "rolled_back", rolledBack)
-		s.publishLocked()
+		s.publishPremiumLocked()
 		return true
 	}
 
@@ -180,10 +180,10 @@ func (s *Store) syncPremiumAfterRollbackLocked(guard *guard) {
 			continue
 		}
 		stat := s.statsPool(entry.Source)[entry.Proxy]
-		if stat == nil || !routing.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
+		if stat == nil || !domain.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
 			continue
 		}
-		s.premium = append(s.premium, routing.PremiumEntry{Proxy: entry.Proxy, Source: entry.Source, Score: stat.Score})
+		s.premium = append(s.premium, domain.PremiumEntry{Proxy: entry.Proxy, Source: entry.Source, Score: stat.Score})
 		s.premiumByProxy[entry.Proxy] = entry.Source
 		existing[entry.Proxy] = struct{}{}
 		changed = true

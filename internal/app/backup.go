@@ -1,4 +1,4 @@
-package manager
+package app
 
 import (
 	"context"
@@ -21,7 +21,7 @@ func release(gate chan struct{}) { <-gate }
 
 // Backup writes one point-in-time snapshot. The reputation copy happens under
 // the store lock; encoding and fsync happen after it is released.
-func (m *Manager) Backup(ctx context.Context) map[string]any {
+func (m *App) Backup(ctx context.Context) map[string]any {
 	if !acquire(m.backupGate, ctx) {
 		return map[string]any{"status": "deferred", "message": "backup deadline exhausted"}
 	}
@@ -31,7 +31,7 @@ func (m *Manager) Backup(ctx context.Context) map[string]any {
 	lockHold := time.Since(started).Seconds()
 	cfg := m.Config()
 	sources, proxies, err := persistence.Write(ctx, cfg.Backup.Path, stats, time.Now())
-	m.store.SetBackupMetrics(time.Since(started).Seconds(), lockHold)
+	m.SetBackupMetrics(time.Since(started).Seconds(), lockHold)
 	if err != nil {
 		m.logger.Error("stats backup failed", "error", err, "duration_s", time.Since(started).Seconds())
 		return map[string]any{"status": "error", "message": err.Error(), "path": cfg.Backup.Path}
@@ -48,7 +48,7 @@ func (m *Manager) Backup(ctx context.Context) map[string]any {
 }
 
 // Flush persists eligible minute aggregates.
-func (m *Manager) Flush(ctx context.Context, includeCurrent bool) bool {
+func (m *App) Flush(ctx context.Context, includeCurrent bool) bool {
 	if !acquire(m.flushGate, ctx) {
 		m.logger.Warn("feedback flush deferred: deadline exhausted")
 		return false
@@ -58,6 +58,7 @@ func (m *Manager) Flush(ctx context.Context, includeCurrent bool) bool {
 	now := float64(time.Now().UnixNano()) / float64(time.Second)
 	flushID, records := m.store.PrepareFlush(includeCurrent, now)
 	if len(records) == 0 {
+		m.markFlushSuccess(now)
 		return true
 	}
 	converted := make([]storage.MinuteRecord, len(records))
@@ -74,6 +75,7 @@ func (m *Manager) Flush(ctx context.Context, includeCurrent bool) bool {
 		return false
 	}
 	m.store.CommitFlush(records, float64(time.Now().UnixNano())/float64(time.Second))
+	m.markFlushSuccess(float64(time.Now().UnixNano()) / float64(time.Second))
 	m.logger.Info("feedback aggregates flushed", "records", len(records), "flush_id", flushID,
 		"duration_s", time.Since(started).Seconds())
 	return true

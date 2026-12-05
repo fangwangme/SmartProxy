@@ -1,6 +1,6 @@
 //go:build integration
 
-package manager
+package app
 
 import (
 	"context"
@@ -30,6 +30,15 @@ func testDatabase(t *testing.T) (*storage.DB, *pgxpool.Pool, *config.Config) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	// The setup file is idempotent and keeps rows; each test wants a clean
+	// database, so drop the service tables explicitly first.
+	if _, err := pool.Exec(ctx, `
+		DROP TABLE IF EXISTS feedback_flush_commits;
+		DROP TABLE IF EXISTS proxy_source_fetch_state;
+		DROP TABLE IF EXISTS source_stats_by_minute;
+		DROP TABLE IF EXISTS proxies CASCADE;`); err != nil {
+		t.Fatal(err)
+	}
 	schema, err := os.ReadFile("../../config/database_setup.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +61,7 @@ func testDatabase(t *testing.T) (*storage.DB, *pgxpool.Pool, *config.Config) {
 		QueryTimeout:   15 * time.Second,
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	db, err := storage.Open(ctx, databaseConfig, logger)
+	db, err := storage.Open(ctx, storageOptions(databaseConfig), logger)
 	if err != nil {
 		t.Fatal(err)
 	}

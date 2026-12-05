@@ -1,80 +1,48 @@
-// Package routing turns the visible proxy set into per-source candidate pools
-// and the immutable snapshot a handout reads.
+// Package routing turns a view of the visible proxy set into per-source
+// candidate pools. It is a pure algorithm: it holds no state and performs no
+// I/O.
 package routing
 
 import (
 	"math"
+	"math/rand"
 	"sort"
 
 	"github.com/fangwangme/SmartProxy/internal/domain"
 )
 
-// Override is one source's pool-shape override. Nil fields inherit the
-// [source_pool] value.
-type Override struct {
-	CandidatePoolSize  *int
-	ExplorationSlots   *int
-	SoftmaxTemperature *float64
-}
-
-// Shape resolves the effective pool shape for a source.
-type Shape struct {
-	CandidatePoolSize     int
-	ExplorationSlots      int
-	SoftmaxTemperature    float64
-	SelectionStrategy     string
-	SelectionWeightFloor  float64
-	TopTierLoadPercentage int
-	Overrides             map[string]Override
-}
-
-// PoolSize is the source's effective candidate_pool_size.
-func (s Shape) PoolSize(source string) int {
-	if override, ok := s.Overrides[source]; ok && override.CandidatePoolSize != nil {
-		return *override.CandidatePoolSize
+// TopTier is the reporting tier list; it is also the input to
+// selection_strategy = tiered.
+func TopTier(stats map[string]*domain.ProxyStat, active map[string]struct{}, baseline float64, maxPoolSize, topTierSize int) map[string]struct{} {
+	type entry struct {
+		proxy string
+		score float64
 	}
-	return s.CandidatePoolSize
-}
-
-// Exploration is the source's effective exploration_slots.
-func (s Shape) Exploration(source string) int {
-	if override, ok := s.Overrides[source]; ok && override.ExplorationSlots != nil {
-		return *override.ExplorationSlots
+	entries := make([]entry, 0, len(active))
+	for proxy := range active {
+		score := baseline
+		if stat := stats[proxy]; stat != nil {
+			score = stat.Score
+		}
+		entries = append(entries, entry{proxy: proxy, score: score})
 	}
-	return s.ExplorationSlots
-}
-
-// Temperature is the source's effective softmax_temperature.
-func (s Shape) Temperature(source string) float64 {
-	if override, ok := s.Overrides[source]; ok && override.SoftmaxTemperature != nil {
-		return *override.SoftmaxTemperature
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].score != entries[j].score {
+			return entries[i].score > entries[j].score
+		}
+		return entries[i].proxy < entries[j].proxy
+	})
+	if len(entries) > maxPoolSize {
+		entries = entries[:maxPoolSize]
 	}
-	return s.SoftmaxTemperature
-}
-
-// CandidateDraw is one source's pool and the two ways a handout picks from it.
-type CandidateDraw struct {
-	Pool             []string
-	Ranked           []string
-	Exploring        []string
-	CumWeights       []float64
-	ExplorationShare float64
-}
-
-// PremiumEntry is one member of the served premium list.
-type PremiumEntry struct {
-	Proxy  string
-	Source string
-	Score  float64
-}
-
-// Snapshot is the immutable routing state published through an atomic pointer.
-type Snapshot struct {
-	Generation uint64
-	Pools      map[string]CandidateDraw
-	Premium    []PremiumEntry
-	Active     map[string]struct{}
-	Reserve    []string
+	topTier := map[string]struct{}{}
+	for index, entry := range entries {
+		if index >= topTierSize {
+			break
+		}
+		topTier[entry.proxy] = struct{}{}
+	}
+	return topTier
 }
 
 // BuildPool refills one source's candidate pool. stats and active are read,
@@ -86,9 +54,9 @@ func BuildPool(
 	reserve []string,
 	topTier map[string]struct{},
 	baseline float64,
-	shape Shape,
+	shape domain.Shape,
 	now float64,
-) CandidateDraw {
+) domain.CandidateDraw {
 	position := make(map[string]int, len(active)+len(reserve))
 	for proxy := range active {
 		position[proxy] = 0
@@ -173,7 +141,7 @@ func BuildPool(
 	if capacity > 0 {
 		share = float64(exploration) / float64(capacity)
 	}
-	return CandidateDraw{
+	return domain.CandidateDraw{
 		Pool:             pool,
 		Ranked:           ranked,
 		Exploring:        exploring,
@@ -209,7 +177,7 @@ func cumulativeWeights(
 	stats map[string]*domain.ProxyStat,
 	topTier map[string]struct{},
 	baseline float64,
-	shape Shape,
+	shape domain.Shape,
 ) []float64 {
 	if len(candidates) == 0 || shape.SelectionStrategy == "uniform" {
 		return nil
@@ -281,22 +249,22 @@ func cumulativeWeights(
 
 // BuildPremiumList returns the active, premium-grade proxies in the order the
 // endpoint serves them: highest score first, URL as the tie-break.
-func BuildPremiumList(stats map[string]map[string]*domain.ProxyStat, active map[string]struct{}, minUsage int64, baseline float64, limit int) []PremiumEntry {
-	best := map[string]PremiumEntry{}
+func BuildPremiumList(stats map[string]map[string]*domain.ProxyStat, active map[string]struct{}, minUsage int64, baseline float64, limit int) []domain.PremiumEntry {
+	best := map[string]domain.PremiumEntry{}
 	for source, sourceStats := range stats {
 		for proxy, stat := range sourceStats {
 			if _, ok := active[proxy]; !ok {
 				continue
 			}
-			if !PremiumGrade(stat, minUsage, baseline) {
+			if !domain.PremiumGrade(stat, minUsage, baseline) {
 				continue
 			}
 			if current, ok := best[proxy]; !ok || stat.Score > current.Score {
-				best[proxy] = PremiumEntry{Proxy: proxy, Source: source, Score: stat.Score}
+				best[proxy] = domain.PremiumEntry{Proxy: proxy, Source: source, Score: stat.Score}
 			}
 		}
 	}
-	entries := make([]PremiumEntry, 0, len(best))
+	entries := make([]domain.PremiumEntry, 0, len(best))
 	for _, entry := range best {
 		entries = append(entries, entry)
 	}
@@ -315,11 +283,23 @@ func BuildPremiumList(stats map[string]map[string]*domain.ProxyStat, active map[
 	return entries
 }
 
-// PremiumGrade is the explicit quality contract of /get-premium-proxy.
-func PremiumGrade(stat *domain.ProxyStat, minUsage int64, baseline float64) bool {
-	usage := stat.SuccessCount + stat.FailureCount
-	if usage < minUsage {
-		return false
+// Draw picks one member of a pool: uniform over exploration slots, otherwise
+// from the ranked slots by their cumulative weights.
+func Draw(draw domain.CandidateDraw, rng *rand.Rand) string {
+	if len(draw.Exploring) > 0 && (len(draw.Ranked) == 0 || rng.Float64() < draw.ExplorationShare) {
+		return draw.Exploring[rng.Intn(len(draw.Exploring))]
 	}
-	return stat.Score > baseline
+	if len(draw.Ranked) == 0 {
+		return ""
+	}
+	if draw.CumWeights == nil {
+		return draw.Ranked[rng.Intn(len(draw.Ranked))]
+	}
+	total := draw.CumWeights[len(draw.CumWeights)-1]
+	target := rng.Float64() * total
+	index := sort.SearchFloat64s(draw.CumWeights, target)
+	if index >= len(draw.Ranked) {
+		index = len(draw.Ranked) - 1
+	}
+	return draw.Ranked[index]
 }

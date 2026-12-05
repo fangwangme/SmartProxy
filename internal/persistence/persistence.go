@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/fangwangme/SmartProxy/internal/domain"
-	"github.com/fangwangme/SmartProxy/internal/scoring"
 )
 
 // ScoringVersion is the only snapshot version this build writes and trusts.
@@ -31,9 +30,13 @@ type Summary struct {
 	Message         string
 }
 
-// RestoreParams is the policy a restore runs under.
+// RestoreParams is the policy a restore runs under. AgeTo and Replay are the
+// estimator functions the caller supplies, so this package only parses and
+// validates the backup format.
 type RestoreParams struct {
-	Scoring      scoring.Params
+	Prior        float64
+	AgeTo        func(*domain.ProxyStat, float64)
+	Replay       func(*domain.ProxyStat, []domain.Result, float64)
 	MaxLatencyMS int64
 	RecentLimit  int
 	Predefined   []string
@@ -123,9 +126,9 @@ func Restore(path string, p RestoreParams) (map[string]map[string]domain.ProxySt
 
 func normalizeStat(raw rawStat, trustDerived bool, p RestoreParams) domain.ProxyStat {
 	stat := domain.ProxyStat{
-		Score:        100 * p.Scoring.Prior,
-		QualitySlow:  p.Scoring.Prior,
-		QualityFast:  p.Scoring.Prior,
+		Score:        100 * p.Prior,
+		QualitySlow:  p.Prior,
+		QualityFast:  p.Prior,
 		SuccessCount: nonNegativeInt(raw.SuccessCount),
 		FailureCount: nonNegativeInt(raw.FailureCount),
 	}
@@ -167,9 +170,9 @@ func normalizeStat(raw rawStat, trustDerived bool, p RestoreParams) domain.Proxy
 		stat.QualitySlow = slow
 		stat.QualityFast = fast
 		stat.QualityUpdatedTS = &updated
-		scoring.AgeTo(&stat, p.Scoring, p.Now)
+		p.AgeTo(&stat, p.Now)
 	} else if len(stat.RecentResults) > 0 {
-		scoring.Replay(&stat, p.Scoring, stat.RecentResults, p.Now)
+		p.Replay(&stat, stat.RecentResults, p.Now)
 	}
 	// Counters alone carry no order; without derived state or raw results the
 	// proxy starts at the prior while keeping its lifetime counters.

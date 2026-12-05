@@ -61,6 +61,5 @@ func (s *Store) Restore(stats map[string]map[string]domain.ProxyStat) {
 	s.leases = map[string]*domain.Lease{}
 	s.dedup = map[string]float64{}
 	s.dedupRing = nil
-	s.pendingPools = nil
 	s.guards = map[string]*guard{}
 }
