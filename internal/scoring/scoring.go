@@ -83,12 +83,6 @@ func Replay(stat *domain.ProxyStat, p Params, results []domain.Result, now float
 	AgeTo(stat, p, now)
 }
 
-// Refresh ages the stat to now and returns its public score.
-func Refresh(stat *domain.ProxyStat, p Params, now float64) float64 {
-	AgeTo(stat, p, now)
-	return stat.Score
-}
-
 func clamp01(value float64) float64 {
 	if value < 0 {
 		return 0

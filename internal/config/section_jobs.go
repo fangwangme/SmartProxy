@@ -197,5 +197,3 @@ func (c *Config) loadJobs(r *reader) error {
 	}
 	return nil
 }
-
-// ResolvePath resolves a config path against the project root, expanding "~".

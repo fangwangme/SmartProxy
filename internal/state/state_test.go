@@ -382,3 +382,16 @@ func TestValidationFailureRemainsServableUntilSync(t *testing.T) {
 		t.Fatalf("handout after a failed validation = %+v, want the proxy from reserve", handout)
 	}
 }
+
+func TestPublishPremiumKeepsThePremiumListInTheSnapshot(t *testing.T) {
+	store, clock := testStore(t)
+	store.ApplySync(nil, nil, *clock)
+	store.mu.Lock()
+	store.premium = []domain.PremiumEntry{{Proxy: "http://192.0.2.30:8080", Source: "source1", Score: 10}}
+	store.publishPremiumLocked()
+	store.mu.Unlock()
+	snapshot := store.Snapshot()
+	if snapshot == nil || len(snapshot.Premium) != 1 || snapshot.Premium[0].Proxy != "http://192.0.2.30:8080" {
+		t.Fatalf("snapshot premium = %+v", snapshot)
+	}
+}

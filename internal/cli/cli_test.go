@@ -50,3 +50,15 @@ func TestFindRootWalksUpFromTheExecutable(t *testing.T) {
 		t.Fatalf("findRoot(%q) = %q, %v; want %q, true", nested, got, ok, root)
 	}
 }
+
+func TestDetailCountHandlesArrayAndObjectDetails(t *testing.T) {
+	if got := detailCount([]any{"a", "b"}); got != 2 {
+		t.Fatalf("array count = %d", got)
+	}
+	if got := detailCount(map[string]any{"a": 1}); got != 1 {
+		t.Fatalf("object count = %d", got)
+	}
+	if got := detailCount(float64(3)); got != 3 {
+		t.Fatalf("numeric count = %d", got)
+	}
+}

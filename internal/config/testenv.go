@@ -15,7 +15,6 @@ func IsTestVersion(root string) bool {
 
 // MainCheckoutRoot resolves the checkout a worktree was branched from. It
 // returns "" when root is not a worktree.
-
 func MainCheckoutRoot(root string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(root, ".git"))
 	if err != nil {
@@ -39,7 +38,6 @@ func MainCheckoutRoot(root string) (string, error) {
 }
 
 // ProductionTarget reads the main checkout's database target, if it exists.
-
 func ProductionTarget(root string) (*Target, error) {
 	mainRoot, err := MainCheckoutRoot(root)
 	if err != nil || mainRoot == "" {
@@ -79,7 +77,6 @@ func ProductionTarget(root string) (*Target, error) {
 
 // CheckProductionTarget refuses a test run that points at the production
 // database.
-
 func (c *Config) CheckProductionTarget() error {
 	if !c.TestVersion {
 		return nil

@@ -303,6 +303,7 @@ func (s *Store) publishPremiumLocked() {
 	snapshot := &domain.Snapshot{
 		Generation: s.generation,
 		Pools:      current.Pools,
+		Premium:    append([]domain.PremiumEntry(nil), s.premium...),
 		Active:     current.Active,
 		Reserve:    current.Reserve,
 	}

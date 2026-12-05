@@ -6,6 +6,7 @@ import (
 	"strings"
 )
 
+// ResolvePath resolves a config path against the project root, expanding "~".
 func ResolvePath(root, raw string) (string, error) {
 	path := raw
 	if strings.HasPrefix(path, "~/") {
@@ -22,7 +23,6 @@ func ResolvePath(root, raw string) (string, error) {
 }
 
 // NoRestorePath returns the isolated sibling path written in --no-restore mode.
-
 func NoRestorePath(path string) string {
 	ext := filepath.Ext(path)
 	if ext == "" {

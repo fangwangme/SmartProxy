@@ -207,7 +207,8 @@ func dedupTTL(cfg *config.Config) time.Duration {
 }
 
 // Start runs restore, the first sync and the first dashboard source refresh,
-// then starts the scheduler with every periodic job due one interval from now.
+// then starts the scheduler. Periodic jobs are due one interval from now; a
+// fetch job is due now unless the database holds a future backoff deadline.
 func (a *App) Start(ctx context.Context) error {
 	a.started = time.Now()
 	a.restore()
@@ -342,7 +343,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 
 	// The signal context is already cancelled; draining and persistence need
 	// their own deadline budget. Re-read the config so a reloaded shutdown
-	// deadline is the one the launcher will use.
+	// deadline is the one the stop command will use.
 	cfg = app.Config()
 	shutdownCtx := context.Background()
 	shutdownStarted := time.Now()

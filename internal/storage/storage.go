@@ -108,9 +108,8 @@ func (d *DB) query(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, time.Duration(d.queryTimeout.Load()))
 }
 
-// exec runs one mutation with the configured retry policy for transaction
-// conflicts.
-
+// withRetry runs one transaction with the configured retry policy for
+// transaction conflicts.
 func (d *DB) withRetry(ctx context.Context, operation string, callback func(context.Context, pgx.Tx) error) error {
 	attempts := int(d.maxRetries.Load()) + 1
 	if attempts < 1 {
@@ -180,6 +179,9 @@ func (d *DB) CheckSchema(ctx context.Context) (bool, error) {
 	}
 	return columns == 3 && tables == 4, nil
 }
+
+// exec runs one statement with the configured retry policy for transaction
+// conflicts.
 func (d *DB) exec(ctx context.Context, operation, query string, args ...any) error {
 	attempts := int(d.maxRetries.Load()) + 1
 	if attempts < 1 {

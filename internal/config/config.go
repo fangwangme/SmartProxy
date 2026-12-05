@@ -137,12 +137,6 @@ type DatabaseConfig struct {
 	QueryTimeout    time.Duration
 }
 
-// DSN returns a libpq connection string.
-func (d DatabaseConfig) DSN() string {
-	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s",
-		d.Host, d.Port, d.DBName, d.User, d.Password)
-}
-
 // Target is the host/port/database triple the production guard compares.
 type Target struct {
 	Host   string

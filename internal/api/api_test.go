@@ -20,6 +20,12 @@ import (
 type fakeRuntime struct {
 	settings Settings
 	store    *state.Store
+
+	dailySuccess int64
+	dailyFailure int64
+	dailyFound   bool
+	statsRows    []domain.MinuteStat
+	statsErr     error
 }
 
 func (f *fakeRuntime) Settings() Settings                    { return f.settings }
@@ -62,13 +68,13 @@ func (f *fakeRuntime) ProcessFeedback(source, proxy string, status int, latency 
 	return f.store.ProcessFeedback(source, proxy, status, latency, failureKind, handoutID)
 }
 func (f *fakeRuntime) DailyStats(context.Context, string, time.Time, time.Time) (int64, int64, bool, error) {
-	return 0, 0, false, nil
+	return f.dailySuccess, f.dailyFailure, f.dailyFound, f.statsErr
 }
 func (f *fakeRuntime) TimeseriesStats(context.Context, string, time.Time, time.Time) ([]domain.MinuteStat, error) {
-	return nil, nil
+	return f.statsRows, f.statsErr
 }
 func (f *fakeRuntime) OverviewStats(context.Context, time.Time, time.Time) ([]domain.MinuteStat, error) {
-	return nil, nil
+	return f.statsRows, f.statsErr
 }
 
 func testBuilder(view state.View) domain.Snapshot {

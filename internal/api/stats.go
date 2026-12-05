@@ -77,7 +77,7 @@ func (s *Server) handleDailyStats(writer http.ResponseWriter, request *http.Requ
 	}
 	success, failure, found, err := s.service.DailyStats(request.Context(), source, start, end)
 	if err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "Statistics backend unavailable.")
+		writeStatsError(writer)
 		return
 	}
 	if !found {
@@ -115,7 +115,7 @@ func (s *Server) handleTimeseries(writer http.ResponseWriter, request *http.Requ
 	}
 	rows, err := s.service.TimeseriesStats(request.Context(), source, start, end)
 	if err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "Statistics backend unavailable.")
+		writeStatsError(writer)
 		return
 	}
 	writeJSON(writer, http.StatusOK, aggregateSlots(start, end, interval, rows))
@@ -139,7 +139,7 @@ func (s *Server) handleOverview(writer http.ResponseWriter, request *http.Reques
 	}
 	rows, err := s.service.OverviewStats(request.Context(), start, end)
 	if err != nil {
-		writeError(writer, http.StatusServiceUnavailable, "Statistics backend unavailable.")
+		writeStatsError(writer)
 		return
 	}
 	bySource := map[string][]domain.MinuteStat{}
@@ -214,6 +214,13 @@ func aggregateSlots(start, end time.Time, interval int, rows []domain.MinuteStat
 		})
 	}
 	return points
+}
+
+func writeStatsError(writer http.ResponseWriter) {
+	writeJSON(writer, http.StatusServiceUnavailable, map[string]string{
+		"status": "error",
+		"error":  "Statistics backend unavailable.",
+	})
 }
 
 func round2(value float64) float64 {

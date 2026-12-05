@@ -219,3 +219,23 @@ func TestLogRetentionFallsBackToThreeDays(t *testing.T) {
 		t.Fatalf("log_retention_days = %d, want 3", cfg.Logging.RetentionDays)
 	}
 }
+
+func TestResolvePathUsesTheProjectRootForRelativePaths(t *testing.T) {
+	root := t.TempDir()
+	got, err := ResolvePath(root, "./data/backup.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "data", "backup.json")
+	if got != want {
+		t.Fatalf("ResolvePath = %q, want %q", got, want)
+	}
+	absolute := filepath.Join(t.TempDir(), "backup.json")
+	got, err = ResolvePath(root, absolute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != absolute {
+		t.Fatalf("absolute path changed: %q -> %q", absolute, got)
+	}
+}

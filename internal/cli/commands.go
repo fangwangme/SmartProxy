@@ -129,6 +129,12 @@ func endpointCommand(root string, opts options, endpoint string, stdout, stderr 
 			fmt.Fprintln(stderr, "Reload failed or service returned an error")
 			return 1
 		}
+		if details, ok := payload["details"].(map[string]any); ok {
+			fmt.Fprintf(stdout, "Reload successful: Configuration and sources reloaded. (jobs +%d/-%d, %d source pool overrides)\n",
+				detailCount(details["added_fetcher_jobs"]), detailCount(details["removed_fetcher_jobs"]),
+				detailCount(details["source_pool_overrides"]))
+			return 0
+		}
 		fmt.Fprintln(stdout, "Reload successful: Configuration and sources reloaded.")
 		return 0
 	}
@@ -224,4 +230,17 @@ func humanBytes(size int64) string {
 
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func detailCount(value any) int {
+	switch typed := value.(type) {
+	case []any:
+		return len(typed)
+	case map[string]any:
+		return len(typed)
+	case float64:
+		return int(typed)
+	default:
+		return 0
+	}
 }
