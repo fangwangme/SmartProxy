@@ -206,8 +206,9 @@ and, unlike `/get-proxy`, filters by design.
 
 The binary is `smartproxy <command> [--config PATH] [--debug] [--no-restore]`;
 with no command it prints help. The default config is `config/config.toml`, and
-`--config` must name a TOML file. `config migrate` accepts `--output PATH` and
-`--force` when the target TOML already exists. `start` writes
+`--config` must name a TOML file (except `config migrate`, whose input is the
+legacy INI). `config migrate` accepts `--output PATH` and `--force` when the
+target TOML already exists. `start` writes
 `.smart_proxy.pid` and refuses to replace a live foreign PID;
 `stop` verifies the PID belongs to this binary, sends `SIGTERM`, waits
 `shutdown_deadline_seconds + 2`, re-verifies, then `SIGKILL`s.
