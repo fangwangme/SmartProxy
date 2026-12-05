@@ -71,4 +71,10 @@ stats_backup_path = %s
 	if _, ok := snapshot["source_stats"]; !ok {
 		t.Fatalf("backup has no source_stats: %v", snapshot)
 	}
+
+	listener, err = net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		t.Fatalf("server left the port bound after an immediate shutdown: %v", err)
+	}
+	listener.Close()
 }

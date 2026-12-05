@@ -74,6 +74,9 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - A restarted service compresses the daily logs it missed before deleting
   expired ones. `log_retention_days` (default 3) controls retention, and
   `smartproxy.stderr.log` rotates to a single `.1` backup at 10 MiB.
+- A shutdown that races the initial listener setup no longer leaves the HTTP
+  port bound after `Run` returns; `Run` waits for the server handle before it
+  selects on the signal.
 
 ### Changed
 

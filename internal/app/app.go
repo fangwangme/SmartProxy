@@ -329,6 +329,10 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 	go func() {
 		serveErr <- server.ListenAndServe(port, connectionLimit)
 	}()
+	// Publish the HTTP handle before the signal race below. Shutdown before
+	// Serve is safe: the server latches the shutting-down flag and Serve
+	// returns without accepting.
+	<-server.Started()
 
 	var serveFailure error
 	select {
