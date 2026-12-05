@@ -1,7 +1,7 @@
 # Proxy Service Dashboard
 
 The web UI for SmartProxy. It charts success rate and request volume per proxy
-source, for one day at a time, against the Flask API in `src/api/server.py`.
+source, for one day at a time, against the Go service in `internal/api`.
 
 React 19 · TypeScript · Vite 7 · Tailwind CSS 3 · Recharts 3 · Bun.
 
@@ -12,8 +12,9 @@ bun install
 bun run dev        # http://localhost:5173, proxying /api to 127.0.0.1:6942
 ```
 
-The dev server proxies `/api` to the Flask app, so start the proxy service
-(`./run.py` at the repository root) alongside it.
+The dev server proxies `/api` to the Go service, so build and start it
+(`make build && ./.local/bin/smartproxy serve --config config/config.ini` at the
+repository root) alongside it.
 
 ```bash
 bun run typecheck  # tsc --noEmit against both tsconfigs
@@ -21,8 +22,8 @@ bun run lint       # eslint
 bun run build      # typecheck, then vite build
 ```
 
-`build` writes to `../.local/dist`, which Flask serves as its `static_folder`
-(`src/api/server.py`). Changing `build.outDir` without changing that path leaves
+`build` writes to `../.local/dist`, which the Go service serves as its
+dashboard directory. Changing `build.outDir` without changing that path leaves
 the production server serving nothing.
 
 ## API contract
@@ -31,11 +32,14 @@ the production server serving nothing.
 | --- | --- |
 | `GET /api/sources` | `string[]` — `ALL` is added client-side, not returned |
 | `GET /api/stats/daily?source&date` | `{ total_requests, total_success, success_rate }` |
-| `GET /api/stats/timeseries?source&date&interval` | `{ time, success_rate, total_requests, success_count }[]` |
+| `GET /api/stats/timeseries?source&date&interval` | `{ time, ts, success_rate, total_requests, success_count }[]` |
 | `GET /api/stats/overview?date&interval` | `{ sources: { source, daily, timeseries }[] }` |
+| `GET /api/status` | `{ version, active_proxies, reserve_proxies, premium_proxies, is_validating, outage_guards, unmatched_feedback_total }` |
 
 `interval` is hard-validated server-side to `1 | 2 | 5 | 15 | 60`; the union
-type in `src/types/api.ts` mirrors that.
+type in `src/types/api.ts` mirrors that. `ts` is the RFC 3339 slot start, used
+as the stable row key across a daylight-saving change; `time` stays `HH:MM`
+for the axis and the existing window filters.
 
 **`success_rate` is `null` for a slot with no traffic.** The backend
 deliberately distinguishes "no requests" from "0% success" — every slot of the
@@ -55,10 +59,15 @@ src/
   theme/gruvbox.ts       the palette — single source of truth (see below)
   types/api.ts           wire types and the chart row shape
   utils/dateUtils.ts     local-time date helpers (never UTC)
+  utils/serverClock.ts   server-clock anchor and local fallback
+  utils/chartData.ts     zero-traffic detection
 ```
 
-Chart rows are `{ time, bySource: Record<string, ChartPoint> }` rather than
+Chart rows are `{ time, ts, bySource: Record<string, ChartPoint> }` rather than
 dynamic top-level keys, so the shape is expressible without an index signature.
+A day in which every slot has `total_requests = 0` renders the "No traffic
+recorded" state instead of an empty chart. The footer shows the service version
+from `/api/status`, including the ` (test)` marker of a worktree run.
 
 ## Theming
 

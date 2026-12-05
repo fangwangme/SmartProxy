@@ -1,0 +1,192 @@
+// Package scheduler runs periodic work as single flights with one pending
+// follow-up.
+package scheduler
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+)
+
+// Task is one periodic job.
+type Task struct {
+	Name     string
+	Interval time.Duration
+	Run      func(context.Context)
+
+	next    time.Time
+	running bool
+	pending bool
+}
+
+// Scheduler runs tasks on a one-second tick and reports pending work.
+type Scheduler struct {
+	mu     sync.Mutex
+	tasks  map[string]*Task
+	logger *slog.Logger
+	stop   chan struct{}
+	wg     sync.WaitGroup
+
+	runCtx    context.Context
+	runCancel context.CancelFunc
+}
+
+// New builds an empty scheduler.
+func New(logger *slog.Logger) *Scheduler {
+	return &Scheduler{tasks: map[string]*Task{}, logger: logger, stop: make(chan struct{})}
+}
+
+// Add registers or replaces a task. next is when its first run is due.
+func (s *Scheduler) Add(name string, interval time.Duration, next time.Time, run func(context.Context)) *Task {
+	task := &Task{Name: name, Interval: interval, Run: run, next: next}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tasks[name] = task
+	return task
+}
+
+// Remove drops a task; a running invocation is not interrupted.
+func (s *Scheduler) Remove(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.tasks, name)
+}
+
+// Has reports whether a task is registered.
+func (s *Scheduler) Has(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.tasks[name]
+	return ok
+}
+
+// SetInterval updates a task's cadence; the next run is not moved.
+func (s *Scheduler) SetInterval(name string, interval time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if task := s.tasks[name]; task != nil {
+		task.Interval = interval
+	}
+}
+
+// SetNext moves a task's next due time.
+func (s *Scheduler) SetNext(name string, next time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if task := s.tasks[name]; task != nil {
+		task.next = next
+	}
+}
+
+// Launch asks for one immediate run. A running invocation gets one pending
+// follow-up, never a queue of copies.
+func (s *Scheduler) Launch(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	task := s.tasks[name]
+	if task == nil {
+		return
+	}
+	if task.running {
+		task.pending = true
+		return
+	}
+	s.launchLocked(task)
+}
+
+// Pending reports which tasks are running or have a follow-up queued.
+func (s *Scheduler) Pending() map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := make(map[string]bool, len(s.tasks))
+	for name, task := range s.tasks {
+		result[name] = task.running || task.pending
+	}
+	return result
+}
+
+// Start begins the tick loop.
+func (s *Scheduler) Start(ctx context.Context) {
+	s.mu.Lock()
+	s.runCtx, s.runCancel = context.WithCancel(ctx)
+	s.mu.Unlock()
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.stop:
+				return
+			case now := <-ticker.C:
+				s.tick(ctx, now)
+			}
+		}
+	}()
+}
+
+func (s *Scheduler) tick(ctx context.Context, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, task := range s.tasks {
+		if now.Before(task.next) {
+			continue
+		}
+		if task.running {
+			task.pending = true
+			task.next = now.Add(task.Interval)
+			continue
+		}
+		task.next = now.Add(task.Interval)
+		s.launchLocked(task)
+	}
+}
+
+func (s *Scheduler) launchLocked(task *Task) {
+	task.running = true
+	s.wg.Add(1)
+	runCtx := s.runCtx
+	if runCtx == nil {
+		runCtx = context.Background()
+	}
+	// A fresh context per run: cancelling one task must not cancel siblings.
+	go func(parent context.Context) {
+		defer s.wg.Done()
+		ctx, cancel := context.WithCancel(parent)
+		defer cancel()
+		task.Run(ctx)
+		s.mu.Lock()
+		task.running = false
+		again := task.pending
+		task.pending = false
+		if again {
+			task.next = time.Now().Add(task.Interval)
+			s.launchLocked(task)
+		}
+		s.mu.Unlock()
+	}(runCtx)
+}
+
+// Stop cancels the loop and waits up to wait for running tasks.
+func (s *Scheduler) Stop(wait time.Duration) {
+	s.mu.Lock()
+	if s.runCancel != nil {
+		s.runCancel()
+	}
+	s.mu.Unlock()
+	close(s.stop)
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(wait):
+		s.logger.Warn("scheduler shutdown deadline reached with tasks still running")
+	}
+}

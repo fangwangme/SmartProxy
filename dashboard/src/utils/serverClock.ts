@@ -53,3 +53,13 @@ export const serverToday = (): string | null => {
 export const resetServerClockForTest = (): void => {
   anchor = null
 }
+
+/** Local minutes since midnight, used when the server clock is unknown. */
+export const localNowMinutes = (date: Date = new Date()): number =>
+  date.getHours() * 60 + date.getMinutes()
+
+/** The server's minute-of-day, falling back to the viewer's clock. */
+export const currentMinutes = (
+  serverMinutes: number | null,
+  date: Date = new Date(),
+): number => serverMinutes ?? localNowMinutes(date)

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- LaunchAgent template. Replace PROJECT_DIR with the checkout's absolute
+     path, then copy to ~/Library/LaunchAgents/ and load it with launchctl. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.smartproxy.service</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>PROJECT_DIR/.local/bin/smartproxy</string>
+        <string>serve</string>
+        <string>--config</string>
+        <string>PROJECT_DIR/config/config.ini</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>PROJECT_DIR</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+</dict>
+</plist>

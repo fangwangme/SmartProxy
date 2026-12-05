@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import {
   CartesianGrid,
   Line,
@@ -11,6 +11,7 @@ import {
 
 import { GRUVBOX, seriesColor, type ResolvedTheme } from '../theme/gruvbox'
 import type { ChartRow } from '../types/api'
+import { hasTraffic } from '../utils/chartData'
 
 /**
  * Dynamically computes XAxis tick labels matching data points based on the
@@ -229,7 +230,21 @@ const Charts = ({
 
   const ticks = useMemo(() => computeTicks(rows), [rows])
 
-  const hasData = rows.length > 0 && chartSources.length > 0
+  const dataKeys = useMemo(
+    () =>
+      chartSources.map((source) => ({
+        volume: (row: ChartRow) => row.bySource[source]?.totalRequests ?? 0,
+        rate: (row: ChartRow) => row.bySource[source]?.successRate ?? null,
+      })),
+    [chartSources],
+  )
+
+  const tooltip = useMemo(
+    () => <ChartTooltip chartSources={chartSources} colors={colors} />,
+    [chartSources, colors],
+  )
+
+  const hasData = hasTraffic(rows)
 
   const axis = {
     stroke: palette.bg3,
@@ -285,23 +300,16 @@ const Charts = ({
                 domain={[0, (max: number) => Math.max(1, Math.ceil(max * 2.2))]}
                 {...axis}
               />
-              <Tooltip
-                cursor={{ stroke: palette.bg4 }}
-                content={
-                  <ChartTooltip chartSources={chartSources} colors={colors} />
-                }
-              />
+              <Tooltip cursor={{ stroke: palette.bg4 }} content={tooltip} />
 
               {/* Volume first so the success-rate strokes paint on top. */}
-              {chartSources.map((source) => (
+              {chartSources.map((source, index) => (
                 <Line
                   key={`${source}-volume`}
                   yAxisId="volume"
                   type="linear"
                   name={`${source} requests`}
-                  dataKey={(row: ChartRow) =>
-                    row.bySource[source]?.totalRequests ?? 0
-                  }
+                  dataKey={dataKeys[index]?.volume}
                   stroke={colors[source]}
                   strokeWidth={1.25}
                   strokeDasharray={VOLUME_DASH}
@@ -311,15 +319,13 @@ const Charts = ({
                   isAnimationActive={false}
                 />
               ))}
-              {chartSources.map((source) => (
+              {chartSources.map((source, index) => (
                 <Line
                   key={`${source}-rate`}
                   yAxisId="rate"
                   type="linear"
                   name={source}
-                  dataKey={(row: ChartRow) =>
-                    row.bySource[source]?.successRate ?? null
-                  }
+                  dataKey={dataKeys[index]?.rate}
                   stroke={colors[source]}
                   strokeWidth={1.75}
                   dot={false}
@@ -340,4 +346,4 @@ const Charts = ({
   )
 }
 
-export default Charts
+export default memo(Charts)

@@ -26,6 +26,8 @@ export interface DailyStats {
 export interface TimeseriesPoint {
   /** `HH:MM`, local to the server. */
   time: string
+  /** RFC 3339 slot start, used as the stable row key across DST. */
+  ts: string
   /** `null` when the slot saw no traffic. */
   success_rate: number | null
   total_requests: number
@@ -59,5 +61,6 @@ export interface ChartPoint {
  */
 export interface ChartRow {
   time: string
+  ts: string
   bySource: Record<string, ChartPoint>
 }

@@ -1,0 +1,164 @@
+package manager
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	"github.com/fangwangme/SmartProxy/internal/config"
+	"github.com/fangwangme/SmartProxy/internal/scheduler"
+	"github.com/fangwangme/SmartProxy/internal/storage"
+)
+
+type fetchJob struct {
+	Name            string
+	URL             string
+	DefaultProtocol string
+	Interval        time.Duration
+
+	failureCount int
+	nextRun      time.Time
+}
+
+const (
+	validationTask    = "validation"
+	flushTask         = "feedback_flush"
+	backupTask        = "backup"
+	sourceRefreshTask = "source_refresh"
+	poolRefreshTask   = "pool_refresh"
+)
+
+func fetchTaskName(name string) string { return "fetch:" + name }
+
+func (m *Manager) loadJobs(cfg *config.Config) {
+	var backoff map[string]storage.BackoffState
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	states, err := m.db.GetSourceBackoffStates(ctx)
+	cancel()
+	if err != nil {
+		m.logger.Warn("could not restore proxy-source backoff state", "error", err)
+	} else {
+		backoff = states
+	}
+	now := time.Now()
+	jobs := make(map[string]*fetchJob, len(cfg.Jobs))
+	for _, definition := range cfg.Jobs {
+		job := &fetchJob{
+			Name:            definition.Name,
+			URL:             definition.URL,
+			DefaultProtocol: definition.DefaultProtocol,
+			Interval:        definition.Interval,
+			nextRun:         now,
+		}
+		if state, ok := backoff[definition.Name]; ok {
+			job.failureCount = state.FailureCount
+			if state.NextAttemptAt.After(now) {
+				job.nextRun = state.NextAttemptAt
+			}
+		}
+		jobs[definition.Name] = job
+	}
+	m.jobsMu.Lock()
+	m.jobs = jobs
+	m.jobsMu.Unlock()
+	m.logger.Info("loaded proxy source fetcher jobs", "count", len(jobs))
+}
+
+func (m *Manager) wireScheduler(start time.Time) {
+	cfg := m.Config()
+	m.scheduler.Add(validationTask, cfg.Scheduler.ValidationInterval, start.Add(cfg.Scheduler.ValidationInterval), m.runValidation)
+	m.scheduler.Add(flushTask, cfg.Scheduler.StatsFlushInterval, start.Add(cfg.Scheduler.StatsFlushInterval), m.runFlush)
+	m.scheduler.Add(sourceRefreshTask, cfg.Scheduler.SourceRefresh, start.Add(cfg.Scheduler.SourceRefresh), m.runSourceRefresh)
+	m.scheduler.Add(poolRefreshTask, cfg.SourcePool.PoolRefresh, start.Add(cfg.SourcePool.PoolRefresh), m.runPoolRefresh)
+	if cfg.Backup.Enabled {
+		m.scheduler.Add(backupTask, cfg.Backup.Interval, start.Add(cfg.Backup.Interval), m.runBackup)
+	}
+	m.jobsMu.Lock()
+	defer m.jobsMu.Unlock()
+	m.jobTasks = make(map[string]*scheduler.Task, len(m.jobs))
+	for name, job := range m.jobs {
+		jobs := job
+		task := m.scheduler.Add(fetchTaskName(name), jobs.Interval, jobs.nextRun, func(ctx context.Context) {
+			m.runFetch(ctx, jobs)
+		})
+		m.jobTasks[name] = task
+	}
+}
+
+func (m *Manager) runFlush(ctx context.Context) {
+	m.Flush(ctx, false)
+}
+
+func (m *Manager) runPoolRefresh(ctx context.Context) {
+	m.store.RefreshPools(float64(time.Now().UnixNano()) / float64(time.Second))
+}
+
+func (m *Manager) runSourceRefresh(ctx context.Context) {
+	m.refreshDashboardSources(ctx)
+}
+
+func (m *Manager) runBackup(ctx context.Context) {
+	if m.shuttingDown.Load() {
+		return
+	}
+	backupCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	m.Backup(backupCtx)
+}
+
+func (m *Manager) refreshDashboardSources(ctx context.Context) {
+	names, err := m.db.GetDistinctSources(ctx)
+	if err != nil {
+		m.logger.Warn("dashboard source refresh failed; keeping the previous cache", "error", err)
+		return
+	}
+	m.jobsMu.Lock()
+	fetcherNames := make(map[string]struct{}, len(m.jobs))
+	for name := range m.jobs {
+		fetcherNames[name] = struct{}{}
+	}
+	m.jobsMu.Unlock()
+	seen := map[string]struct{}{}
+	var sources []string
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if _, isFetcher := fetcherNames[name]; isFetcher {
+			continue
+		}
+		if len(name) >= len("proxy_source_") && name[:len("proxy_source_")] == "proxy_source_" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		sources = append(sources, name)
+	}
+	sort.Strings(sources)
+	m.dashboardMu.Lock()
+	m.dashboardSources = sources
+	m.dashboardMu.Unlock()
+	m.logger.Info("dashboard sources refreshed", "count", len(sources))
+}
+
+func (m *Manager) largestPoolSize() int {
+	cfg := m.Config()
+	largest := cfg.SourcePool.CandidatePoolSize
+	for _, override := range cfg.SourcePool.Overrides {
+		if override.CandidatePoolSize != nil && *override.CandidatePoolSize > largest {
+			largest = *override.CandidatePoolSize
+		}
+	}
+	return largest
+}
+
+func jobIdentityMatches(left, right *fetchJob) bool {
+	return left.URL == right.URL && left.Interval == right.Interval && left.DefaultProtocol == right.DefaultProtocol
+}
+
+// PendingJobs reports scheduler single-flight state for metrics.
+func (m *Manager) PendingJobs() map[string]bool {
+	return m.scheduler.Pending()
+}

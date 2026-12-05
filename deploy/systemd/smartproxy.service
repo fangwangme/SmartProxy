@@ -1,0 +1,16 @@
+# User unit template. Replace PROJECT_DIR with the checkout's absolute path,
+# then: systemctl --user daemon-reload && systemctl --user enable --now smartproxy
+[Unit]
+Description=SmartProxy proxy pool service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=PROJECT_DIR
+ExecStart=PROJECT_DIR/.local/bin/smartproxy serve --config PROJECT_DIR/config/config.ini
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,381 @@
+package state
+
+import (
+	"strconv"
+
+	"github.com/fangwangme/SmartProxy/internal/domain"
+	"github.com/fangwangme/SmartProxy/internal/routing"
+	"github.com/fangwangme/SmartProxy/internal/scoring"
+)
+
+// FeedbackOutcome is what the HTTP layer reports to the client.
+type FeedbackOutcome int
+
+const (
+	// FeedbackAccepted means the report was scored.
+	FeedbackAccepted FeedbackOutcome = iota
+	// FeedbackUnscored means the status is outside the protocol.
+	FeedbackUnscored
+	// FeedbackDuplicate means this handout id was already reported.
+	FeedbackDuplicate
+	// FeedbackMismatch means the handout id names another source or proxy.
+	FeedbackMismatch
+)
+
+// FeedbackResult is the outcome of one report.
+type FeedbackResult struct {
+	Outcome FeedbackOutcome
+}
+
+// ProcessFeedback scores one report. The API boundary has already validated
+// the wire types; this function owns every reputation decision.
+func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float64, failureKind, handoutID string) FeedbackResult {
+	source = s.NormalizeSource(source)
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	matched := false
+	unknownID := false
+	if handoutID != "" {
+		if lease, ok := s.leases[handoutID]; ok {
+			if lease.Expires <= now {
+				// Expired but not yet swept from the stat queue: the report is
+				// a late one, so the id is unknown.
+				delete(s.leases, handoutID)
+				unknownID = true
+			} else if lease.Source != source || lease.Proxy != proxy {
+				s.mismatch++
+				s.logger.Debug("feedback mismatch", "source", source, "proxy", proxy, "handout_id", handoutID)
+				return FeedbackResult{Outcome: FeedbackMismatch}
+			} else {
+				s.closeLeaseLocked(lease, now)
+				matched = true
+			}
+		} else if s.isDuplicateLocked(handoutID, now) {
+			s.duplicate++
+			s.logger.Debug("feedback duplicate", "source", source, "proxy", proxy, "handout_id", handoutID)
+			return FeedbackResult{Outcome: FeedbackDuplicate}
+		} else {
+			unknownID = true
+		}
+	}
+
+	success, scored := classifyStatus(status)
+	if !scored {
+		s.acceptedUnscored++
+		stat := s.statsPool(source)[proxy]
+		switch {
+		case matched:
+		case unknownID:
+			s.countUnmatchedLocked(source, proxy, "unknown handout")
+		case handoutID != "":
+			s.countUnmatchedLocked(source, proxy, "no handout")
+		default:
+			if stat == nil || !s.closeOldestLocked(stat, now) {
+				s.countUnmatchedLocked(source, proxy, "no handout")
+			}
+		}
+		s.logger.Debug("feedback unscored", "source", source, "proxy", proxy, "status", status)
+		s.warnUnscoredLocked(source, status)
+		return FeedbackResult{Outcome: FeedbackUnscored}
+	}
+
+	minute := int64(now) / 60
+	counts := s.minuteBuffer[minute]
+	if counts == nil {
+		counts = map[string]*minuteCounts{}
+		s.minuteBuffer[minute] = counts
+	}
+	sourceCounts := counts[source]
+	if sourceCounts == nil {
+		sourceCounts = &minuteCounts{}
+		counts[source] = sourceCounts
+	}
+	if success {
+		sourceCounts.success++
+		s.acceptedSuccess++
+	} else {
+		sourceCounts.failure++
+		s.acceptedFailure++
+	}
+
+	reportedStat := s.statsPool(source)[proxy]
+	if !matched {
+		if unknownID {
+			s.countUnmatchedLocked(source, proxy, "unknown handout")
+		} else if reportedStat == nil {
+			s.countUnmatchedLocked(source, proxy, "unknown proxy")
+		} else if !s.closeOldestLocked(reportedStat, now) {
+			s.countUnmatchedLocked(source, proxy, "no handout")
+		}
+	}
+
+	// Journal every stat this report is about to mutate before the outage
+	// window can close: the values belong to the window that is ending, not to
+	// the next one. The candidate set is known before observation; whether the
+	// mutation happens at all is decided after it.
+	armed := s.guardArmedLocked(source)
+	pausedAtEntry := s.guardActiveLocked(source)
+	var candidates []string
+	deadFanOut := !success && failureKind == "dead"
+	switch {
+	case pausedAtEntry:
+	case deadFanOut:
+		for _, candidate := range s.p.PredefinedSources {
+			if _, tracked := s.statsPool(candidate)[proxy]; tracked && !s.guardActiveLocked(candidate) {
+				candidates = append(candidates, candidate)
+			}
+		}
+		if len(candidates) == 0 {
+			candidates = []string{source}
+		}
+	default:
+		candidates = []string{source}
+	}
+	if armed {
+		for _, target := range candidates {
+			if stat := s.statsPool(target)[proxy]; stat != nil {
+				s.journalLocked(source, target, proxy, stat)
+			}
+		}
+	}
+
+	paused := s.observeOutageLocked(source, proxy, success, now)
+	targets := candidates
+	if paused {
+		targets = nil
+	}
+
+	premiumChanged := false
+	for _, target := range targets {
+		if s.guardActiveLocked(target) {
+			continue
+		}
+		stat := s.statsPool(target)[proxy]
+		if stat == nil {
+			continue
+		}
+		removed := s.applyFeedbackLocked(source, target, proxy, stat, success, latency, now)
+		premiumChanged = premiumChanged || removed
+	}
+	if premiumChanged {
+		s.publishLocked()
+	}
+	return FeedbackResult{Outcome: FeedbackAccepted}
+}
+
+// classifyStatus implements the client status protocol: 100 and 7 are
+// successes, 4 is a failure, anything else is accepted but not scored.
+func classifyStatus(status int) (success bool, scored bool) {
+	switch status {
+	case 100, 7:
+		return true, true
+	case 4:
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func (s *Store) countUnmatchedLocked(source, proxy, reason string) {
+	s.unmatched++
+	s.logger.Debug("feedback unmatched", "source", source, "proxy", proxy, "reason", reason)
+}
+
+func (s *Store) warnUnscoredLocked(source string, status int) {
+	key := [2]string{source, strconv.Itoa(status)}
+	if _, warned := s.warnedUnscored[key]; warned {
+		return
+	}
+	if len(s.warnedUnscored) >= 256 {
+		return
+	}
+	s.warnedUnscored[key] = struct{}{}
+	s.logger.Warn("feedback status is outside the protocol; accepted but not scored",
+		"source", source, "status", status)
+}
+
+func (s *Store) applyFeedbackLocked(reportingSource, source, proxy string, stat *domain.ProxyStat, success bool, latency *float64, now float64) bool {
+	if success {
+		stat.SuccessCount++
+		if latency != nil {
+			if stat.AvgLatencyMS == nil {
+				value := *latency
+				stat.AvgLatencyMS = &value
+			} else {
+				const alpha = 0.3
+				value := alpha*(*latency) + (1-alpha)*(*stat.AvgLatencyMS)
+				stat.AvgLatencyMS = &value
+			}
+		}
+	} else {
+		stat.FailureCount++
+	}
+	stat.RecentResults = append(stat.RecentResults, domain.Result{TS: now, Success: success, Latency: latency})
+	if limit := s.p.Scoring.RecentLimit; len(stat.RecentResults) > limit {
+		stat.RecentResults = append([]domain.Result(nil), stat.RecentResults[len(stat.RecentResults)-limit:]...)
+	}
+	stat.LastFeedbackTS = &now
+	oldScore := stat.Score
+	scoring.Update(stat, s.p.Scoring, success, now)
+	if !routing.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
+		if s.removePremiumLocked(reportingSource, source, proxy) {
+			return true
+		}
+	}
+	s.logger.Debug("feedback scored",
+		"source", source, "proxy", proxy, "success", success,
+		"score_before", oldScore, "score_after", stat.Score)
+	return false
+}
+
+// removePremiumLocked demotes one premium entry, journaling it on the
+// reporting source's guard when that guard is armed.
+func (s *Store) removePremiumLocked(reportingSource, source, proxy string) bool {
+	if s.premiumByProxy[proxy] != source {
+		return false
+	}
+	var removed routing.PremiumEntry
+	found := false
+	kept := s.premium[:0]
+	for _, entry := range s.premium {
+		if entry.Proxy == proxy && entry.Source == source {
+			removed = entry
+			found = true
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	if !found {
+		return false
+	}
+	s.premium = kept
+	delete(s.premiumByProxy, proxy)
+	if guard := s.guards[reportingSource]; guard != nil && !guard.active && guard.previousWindowHealthy {
+		guard.removedPremium = append(guard.removedPremium, removed)
+	}
+	return true
+}
+
+func (s *Store) journalLocked(reportingSource, source, proxy string, stat *domain.ProxyStat) {
+	guard := s.guardFor(reportingSource)
+	key := statKey{source: source, proxy: proxy}
+	if _, exists := guard.journal[key]; exists {
+		return
+	}
+	guard.journal[key] = snapshotStat(stat)
+}
+
+func (s *Store) pruneLeases(stat *domain.ProxyStat, now float64) {
+	index := 0
+	for index < len(stat.Leases) {
+		lease := stat.Leases[index]
+		if lease.Closed {
+			index++
+			continue
+		}
+		if lease.Expires > now {
+			break
+		}
+		delete(s.leases, lease.ID)
+		index++
+	}
+	if index > 0 {
+		stat.Leases = stat.Leases[index:]
+	}
+}
+
+func (s *Store) closeLeaseLocked(lease *domain.Lease, now float64) {
+	lease.Closed = true
+	delete(s.leases, lease.ID)
+	s.addDedupLocked(lease.ID, now)
+}
+
+func (s *Store) closeOldestLocked(stat *domain.ProxyStat, now float64) bool {
+	s.pruneLeases(stat, now)
+	for _, lease := range stat.Leases {
+		if !lease.Closed {
+			s.closeLeaseLocked(lease, now)
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) isDuplicateLocked(id string, now float64) bool {
+	closedAt, ok := s.dedup[id]
+	if !ok {
+		return false
+	}
+	if now-closedAt > s.p.DedupTTL.Seconds() {
+		delete(s.dedup, id)
+		return false
+	}
+	return true
+}
+
+func (s *Store) addDedupLocked(id string, now float64) {
+	ttl := s.p.DedupTTL.Seconds()
+	for len(s.dedup) >= s.p.DedupCap && len(s.dedupRing) > 0 {
+		oldest := s.dedupRing[0]
+		s.dedupRing = s.dedupRing[1:]
+		closedAt, ok := s.dedup[oldest]
+		if !ok {
+			continue
+		}
+		if now-closedAt < ttl {
+			s.dedupEvictions++
+		}
+		delete(s.dedup, oldest)
+	}
+	s.dedup[id] = now
+	s.dedupRing = append(s.dedupRing, id)
+}
+
+func (s *Store) guardActiveLocked(source string) bool {
+	guard := s.guards[source]
+	return guard != nil && guard.active
+}
+
+func (s *Store) guardArmedLocked(source string) bool {
+	guard := s.guards[source]
+	return guard != nil && !guard.active && guard.previousWindowHealthy
+}
+
+func snapshotStat(stat *domain.ProxyStat) statSnapshot {
+	snapshot := statSnapshot{
+		score:            stat.Score,
+		qualitySlow:      stat.QualitySlow,
+		qualityFast:      stat.QualityFast,
+		qualityUpdatedTS: cloneFloat(stat.QualityUpdatedTS),
+		successCount:     stat.SuccessCount,
+		failureCount:     stat.FailureCount,
+		avgLatencyMS:     cloneFloat(stat.AvgLatencyMS),
+		lastFeedbackTS:   cloneFloat(stat.LastFeedbackTS),
+	}
+	if stat.RecentResults != nil {
+		snapshot.recentResults = append([]domain.Result(nil), stat.RecentResults...)
+	}
+	return snapshot
+}
+
+func applyStatSnapshot(stat *domain.ProxyStat, snapshot statSnapshot) {
+	stat.Score = snapshot.score
+	stat.QualitySlow = snapshot.qualitySlow
+	stat.QualityFast = snapshot.qualityFast
+	stat.QualityUpdatedTS = cloneFloat(snapshot.qualityUpdatedTS)
+	stat.SuccessCount = snapshot.successCount
+	stat.FailureCount = snapshot.failureCount
+	stat.AvgLatencyMS = cloneFloat(snapshot.avgLatencyMS)
+	stat.LastFeedbackTS = cloneFloat(snapshot.lastFeedbackTS)
+	stat.RecentResults = append([]domain.Result(nil), snapshot.recentResults...)
+}
+
+func cloneFloat(value *float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
