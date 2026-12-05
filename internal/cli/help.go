@@ -11,6 +11,7 @@ func printHelp(writer io.Writer) {
 Usage:
   smartproxy serve [--config PATH] [--debug] [--no-restore]
   smartproxy start|stop|restart|status|logs|backup|reload|doctor|version|help
+  smartproxy config migrate [--config PATH] [--output PATH] [--force]
 
 Commands:
   serve     Run in the foreground
@@ -22,10 +23,14 @@ Commands:
   backup    Trigger /backup-stats and print the summary
   reload    Trigger /reload-sources and print the summary
   doctor    Config, database/schema, dashboard build, backup and port checks
+  config migrate
+            Convert a legacy config/config.ini to config/config.toml
   version   Print the running version (with " (test)" in a worktree)
   help      This text
 
-The database schema is installed by running config/database_setup.sql. The file
+The default configuration is config/config.toml. INI files are not read by the
+service; config migrate converts one offline. The database schema is installed
+by running config/database_setup.sql. The file
 is idempotent: on an existing database it applies added columns and indexes in
 place. The binary never changes the schema; only a destructive release (marked
 in the CHANGELOG) needs a drop and recreate.

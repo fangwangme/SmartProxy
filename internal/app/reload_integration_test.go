@@ -19,19 +19,19 @@ func TestReloadKeepsTheNoRestoreBackupPath(t *testing.T) {
 	_, _, cfg := testDatabase(t)
 	root := t.TempDir()
 	backupPath := filepath.Join(root, "backup.json")
-	configPath := filepath.Join(root, "config.ini")
+	configPath := filepath.Join(root, "config.toml")
 	body := fmt.Sprintf(`[database]
-host = %s
+host = %q
 port = %d
-dbname = %s
-user = %s
-password = %s
+dbname = %q
+user = %q
+password = %q
 min_connections = 1
 max_connections = 4
 
 [backup]
 stats_backup_enabled = true
-stats_backup_path = %s
+stats_backup_path = %q
 `, cfg.Database.Host, cfg.Database.Port, cfg.Database.DBName,
 		cfg.Database.User, cfg.Database.Password, backupPath)
 	if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {

@@ -44,21 +44,27 @@ func ProductionTarget(root string) (*Target, error) {
 	if err != nil || mainRoot == "" {
 		return nil, err
 	}
-	path := filepath.Join(mainRoot, "config", "config.ini")
+	path := DefaultPath(mainRoot)
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
+		// A worktree must not run against a production database whose target
+		// cannot be checked. During the TOML cutover the main checkout may
+		// still have only the legacy file; refuse until it is migrated.
+		if _, legacyErr := os.Stat(filepath.Join(mainRoot, "config", "config.ini")); legacyErr == nil {
+			return nil, fmt.Errorf("main checkout still uses config/config.ini; run `smartproxy config migrate` there before running this worktree")
+		}
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	ini, err := ParseINI(data)
+	doc, err := ParseTOML(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse production config %s: %w", path, err)
 	}
-	host, _ := ini.Get("database", "host")
-	portRaw, _ := ini.Get("database", "port")
-	dbname, _ := ini.Get("database", "dbname")
+	host, _ := doc.Get("database", "host")
+	portRaw, _ := doc.Get("database", "port")
+	dbname, _ := doc.Get("database", "dbname")
 	if strings.TrimSpace(dbname) == "" {
 		dbname = DefaultDBName
 	}

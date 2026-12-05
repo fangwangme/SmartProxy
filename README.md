@@ -4,9 +4,9 @@ SmartProxy runs a pool of free proxies for scrapers. It fetches proxy lists,
 checks which proxies are alive, hands them out per use case ("source"), and
 learns from the scrapers' feedback which proxies actually work for that source.
 
-Since v3.3.9 the service is a single Go binary. The React dashboard, the INI
+Since v3.3.9 the service is a single Go binary. The React dashboard, the TOML
 config format, the HTTP API, the feedback protocol and the
-`scoring_version = 2` JSON backup format are unchanged.
+`scoring_version = 2` JSON backup format are the contract.
 
 - **Always answers.** `/get-proxy` returns a proxy whenever the database holds
   any, including on a cold start with nothing validated or scored yet.
@@ -55,7 +55,7 @@ checkout. There is no release binary, installer, systemd unit, or launchd plist.
 ```bash
 go build -o smartproxy ./cmd/smartproxy
 
-cp config/config.example.ini config/config.ini     # then set [database], port, allowed_ips
+cp config/config.example.toml config/config.toml   # then set [database], port, allowed_ips
 
 # First-time database setup (create role, database, and load schema):
 sudo -u postgres createuser -P <user>              # on macOS: createuser -P <user>
@@ -199,13 +199,16 @@ and, unlike `/get-proxy`, filters by design.
 ./smartproxy backup                  # write the score backup now
 ./smartproxy reload                  # hot reload config and proxy sources
 ./smartproxy doctor                  # config, database/schema, dashboard, backup, port
+./smartproxy config migrate           # legacy config.ini -> config.toml (one shot)
 ./smartproxy version
 ./smartproxy help
 ```
 
 The binary is `smartproxy <command> [--config PATH] [--debug] [--no-restore]`;
-with no command it prints help. `start` writes `.smart_proxy.pid` and refuses to
-replace a live foreign PID;
+with no command it prints help. The default config is `config/config.toml`, and
+`--config` must name a TOML file. `config migrate` accepts `--output PATH` and
+`--force` when the target TOML already exists. `start` writes
+`.smart_proxy.pid` and refuses to replace a live foreign PID;
 `stop` verifies the PID belongs to this binary, sends `SIGTERM`, waits
 `shutdown_deadline_seconds + 2`, re-verifies, then `SIGKILL`s.
 
@@ -230,7 +233,7 @@ reverse proxy. Browsers are refused too: any request carrying `Origin` or
 | `GET /ready` | `200` when the database, scheduler, latest validation batch, feedback flush and usable pool are all healthy, otherwise `503`. |
 | `GET /health` | `/ready` plus pool counts and `version`; `200` healthy or `503` degraded. |
 | `GET /metrics` | Prometheus text. See below. |
-| `POST /reload-sources` | Re-reads `config.ini` and applies it atomically. Unchanged fetch jobs keep their schedules; new or changed sources re-fetch at once. Triggerable via `./smartproxy reload`. |
+| `POST /reload-sources` | Re-reads `config.toml` and applies it atomically. Unchanged fetch jobs keep their schedules; new or changed sources re-fetch at once. Triggerable via `./smartproxy reload`. |
 | `POST /backup-stats` | Writes the score backup now. |
 
 `GET /api/status` is the read-only operational view: `version`, active,
@@ -267,11 +270,14 @@ checkout needs its own `bun run build`. Development: see
 
 ## Configuration
 
-Everything is in `config/config.ini`. `config/config.example.ini` is the
-reference: every key, its default, and a comment. The parser accepts sections,
-`key = value` or `key: value`, and full-line comments; continuation lines,
-`[DEFAULT]`, and `%(interpolation)` fail at load with a line number instead of
-being interpreted. The keys that matter most:
+Everything is in `config/config.toml`. `config/config.example.toml` is the
+reference: every key, its default, and a comment. Settings are TOML tables and
+scalars; list keys (`predefined_sources`, `allowed_ips`,
+`trusted_proxy_ips`, `cors_allowed_origins`, `validation_targets`) accept a
+TOML array, while a comma-separated string is still accepted for convenience.
+The service reads TOML only. An existing INI deployment is converted once with
+`./smartproxy config migrate` (or `--config`/`--output` for another path); the
+service then starts from `config/config.toml`. The keys that matter most:
 
 **`[server]`**
 - `port` (6942) and `connection_limit` (1000): restart-only.

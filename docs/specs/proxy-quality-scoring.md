@@ -576,9 +576,10 @@ The optional cold-start mode is non-destructive:
 ## 7. Configuration ownership
 
 All thresholds above live in `[source_pool]` and are documented in
-`config/config.example.ini`, whose values are the code's defaults one for one.
+`config/config.example.toml`, whose values are the code's defaults one for one.
 Missing deployment keys are reported by the config drift check at startup and
-by `doctor`. `config.ini` remains optional and git-ignored.
+by `doctor`. `config.toml` remains optional and git-ignored. TOML is the only
+runtime format; `smartproxy config migrate` converts a legacy INI file once.
 
 `[sources] predefined_sources` is the only place a source is declared. A
 `[source_pool.<source>]` section overrides that source's pool shape (4) and

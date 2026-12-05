@@ -16,13 +16,18 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
+func exampleConfig(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(repoRoot(t), "config", "config.example.toml")
+}
+
 func TestExampleConfigLoadsAndDriftIsClean(t *testing.T) {
 	root := repoRoot(t)
-	cfg, err := Load(filepath.Join(root, "config", "config.example.ini"), root)
+	cfg, err := Load(exampleConfig(t), root)
 	if err != nil {
 		t.Fatalf("load example config: %v", err)
 	}
-	drift := cfg.CheckDrift(filepath.Join(root, "config", "config.example.ini"))
+	drift := cfg.CheckDrift(exampleConfig(t))
 	if !drift.Checked {
 		t.Fatal("drift check did not run")
 	}
@@ -44,15 +49,18 @@ func TestExampleConfigLoadsAndDriftIsClean(t *testing.T) {
 	if !strings.HasPrefix(cfg.Validator.Targets[0], "https://") {
 		t.Fatalf("validation target = %q, want https", cfg.Validator.Targets[0])
 	}
+	if len(cfg.Sources.Predefined) != 2 || cfg.Sources.Predefined[1] != "insolvencydirect" {
+		t.Fatalf("predefined_sources = %v", cfg.Sources.Predefined)
+	}
 }
 
 func TestPoolOverrideRejectsUnknownSource(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join(repoRoot(t), "config", "config.example.ini"))
+	source, err := os.ReadFile(exampleConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(source) + "\n[source_pool.misspelt]\ncandidate_pool_size = 10\n"
-	path := filepath.Join(t.TempDir(), "config.ini")
+	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -62,12 +70,12 @@ func TestPoolOverrideRejectsUnknownSource(t *testing.T) {
 }
 
 func TestPoolOverrideRejectsUnknownKey(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join(repoRoot(t), "config", "config.example.ini"))
+	source, err := os.ReadFile(exampleConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(source) + "\n[source_pool.default]\nselection_strategy = uniform\n"
-	path := filepath.Join(t.TempDir(), "config.ini")
+	text := string(source) + "\n[source_pool.default]\nselection_strategy = \"uniform\"\n"
+	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -77,12 +85,12 @@ func TestPoolOverrideRejectsUnknownKey(t *testing.T) {
 }
 
 func TestCandidatePoolSizeMustBePositive(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join(repoRoot(t), "config", "config.example.ini"))
+	source, err := os.ReadFile(exampleConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := strings.Replace(string(source), "candidate_pool_size = 300", "candidate_pool_size = 0", 1)
-	path := filepath.Join(t.TempDir(), "config.ini")
+	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -105,13 +113,13 @@ func TestWorktreeRunRefusesTheProductionDatabaseTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	production := `[database]
-host = db.internal
+host = "db.internal"
 port = 5432
-dbname = proxy_db
-user = production_user
-password = production_password
+dbname = "proxy_db"
+user = "production_user"
+password = "production_password"
 `
-	if err := os.WriteFile(filepath.Join(main, "config", "config.ini"), []byte(production), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(main, "config", "config.toml"), []byte(production), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	worktree := t.TempDir()
@@ -132,13 +140,109 @@ password = production_password
 	}
 }
 
-func TestParseINIAcceptsIndentedCommentsAndBlankLines(t *testing.T) {
-	ini, err := ParseINI([]byte("[server]\n  # indented comment\n\nport = 1\n"))
+func TestParseTOMLFlattensNestedTablesAndArrays(t *testing.T) {
+	doc, err := ParseTOML([]byte(`[server]
+port = 1
+enabled = true
+[sources]
+predefined_sources = ["default", "insolvencydirect"]
+[source_pool.fanqie]
+candidate_pool_size = 2000
+softmax_temperature = 30.5
+`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if port, _ := ini.Get("server", "port"); port != "1" {
+	if port, _ := doc.Get("server", "port"); port != "1" {
 		t.Fatalf("port = %q, want 1", port)
+	}
+	if enabled, _ := doc.Get("server", "enabled"); enabled != "true" {
+		t.Fatalf("enabled = %q, want true", enabled)
+	}
+	if sources, _ := doc.Get("sources", "predefined_sources"); sources != "default, insolvencydirect" {
+		t.Fatalf("predefined_sources = %q", sources)
+	}
+	if size, _ := doc.Get("source_pool.fanqie", "candidate_pool_size"); size != "2000" {
+		t.Fatalf("fanqie candidate_pool_size = %q, want 2000", size)
+	}
+	if temp, _ := doc.Get("source_pool.fanqie", "softmax_temperature"); temp != "30.5" {
+		t.Fatalf("fanqie softmax_temperature = %q, want 30.5", temp)
+	}
+}
+
+func TestLoadRejectsALegacyINI(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.ini")
+	if err := os.WriteFile(path, []byte("[server]\nport = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(path, repoRoot(t))
+	if err == nil || !strings.Contains(err.Error(), "config migrate") {
+		t.Fatalf("Load(INI) error = %v, want a migration instruction", err)
+	}
+}
+
+func TestMissingTOMLPointsAtTheLegacyFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte("[server]\nport = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(filepath.Join(dir, "config.toml"), dir)
+	if err == nil || !strings.Contains(err.Error(), "config migrate") {
+		t.Fatalf("missing TOML error = %v, want the migration instruction", err)
+	}
+}
+
+func TestMigrateINIRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "config.ini")
+	body := `[server]
+port = 6942
+enabled = yes
+
+[database]
+password = 0012
+
+[sources]
+predefined_sources = default, insolvencydirect
+
+[source_pool.default]
+candidate_pool_size = 10
+`
+	if err := os.WriteFile(input, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "config.toml")
+	sections, keys, err := MigrateINI(input, output, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sections != 4 || keys != 5 {
+		t.Fatalf("sections/keys = %d/%d, want 4/5", sections, keys)
+	}
+	doc, err := LoadTOML(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port, _ := doc.Get("server", "port"); port != "6942" {
+		t.Fatalf("port = %q", port)
+	}
+	if enabled, _ := doc.Get("server", "enabled"); enabled != "yes" {
+		t.Fatalf("enabled = %q", enabled)
+	}
+	if password, _ := doc.Get("database", "password"); password != "0012" {
+		t.Fatalf("password = %q, want leading zeros preserved", password)
+	}
+	if sources, _ := doc.Get("sources", "predefined_sources"); sources != "default, insolvencydirect" {
+		t.Fatalf("predefined_sources = %q", sources)
+	}
+	if size, _ := doc.Get("source_pool.default", "candidate_pool_size"); size != "10" {
+		t.Fatalf("source_pool.default candidate_pool_size = %q", size)
+	}
+	if _, _, err := MigrateINI(input, output, false); err == nil {
+		t.Fatal("expected a second migration without --force to fail")
+	}
+	if _, _, err := MigrateINI(input, output, true); err != nil {
+		t.Fatalf("forced migration: %v", err)
 	}
 }
 
@@ -147,8 +251,8 @@ func TestProductionTargetUsesTheDatabaseDefault(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(main, "config"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	production := "[database]\nhost = localhost\nport = 5432\n"
-	if err := os.WriteFile(filepath.Join(main, "config", "config.ini"), []byte(production), 0o644); err != nil {
+	production := "[database]\nhost = \"localhost\"\nport = 5432\n"
+	if err := os.WriteFile(filepath.Join(main, "config", "config.toml"), []byte(production), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	worktree := t.TempDir()
@@ -169,8 +273,8 @@ func TestProductionTargetTreatsLoopbackAliasesAsEqual(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(main, "config"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	production := "[database]\nhost = localhost\nport = 5432\ndbname = proxy_db\n"
-	if err := os.WriteFile(filepath.Join(main, "config", "config.ini"), []byte(production), 0o644); err != nil {
+	production := "[database]\nhost = \"localhost\"\nport = 5432\ndbname = \"proxy_db\"\n"
+	if err := os.WriteFile(filepath.Join(main, "config", "config.toml"), []byte(production), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	worktree := t.TempDir()
@@ -186,13 +290,31 @@ func TestProductionTargetTreatsLoopbackAliasesAsEqual(t *testing.T) {
 	}
 }
 
+func TestProductionTargetRefusesUnmigratedMainConfig(t *testing.T) {
+	main := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(main, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, "config", "config.ini"), []byte("[database]\nhost = localhost\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+filepath.Join(main, ".git", "worktrees", "branch")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{TestVersion: true, Root: worktree}
+	if err := cfg.CheckProductionTarget(); err == nil {
+		t.Fatal("expected an unmigrated main config to be refused")
+	}
+}
+
 func TestLogRetentionMustBePositive(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join(repoRoot(t), "config", "config.example.ini"))
+	source, err := os.ReadFile(exampleConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := strings.Replace(string(source), "log_retention_days = 3", "log_retention_days = 0", 1)
-	path := filepath.Join(t.TempDir(), "config.ini")
+	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -202,12 +324,12 @@ func TestLogRetentionMustBePositive(t *testing.T) {
 }
 
 func TestLogRetentionFallsBackToThreeDays(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join(repoRoot(t), "config", "config.example.ini"))
+	source, err := os.ReadFile(exampleConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := strings.Replace(string(source), "log_retention_days = 3\n", "", 1)
-	path := filepath.Join(t.TempDir(), "config.ini")
+	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -245,8 +367,8 @@ func TestProductionTargetCanonicalizesEquivalentIPv6Hosts(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(main, "config"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	production := "[database]\nhost = 2001:db8::1\nport = 5432\ndbname = proxy_db\n"
-	if err := os.WriteFile(filepath.Join(main, "config", "config.ini"), []byte(production), 0o644); err != nil {
+	production := "[database]\nhost = \"2001:db8::1\"\nport = 5432\ndbname = \"proxy_db\"\n"
+	if err := os.WriteFile(filepath.Join(main, "config", "config.toml"), []byte(production), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	worktree := t.TempDir()

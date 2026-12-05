@@ -176,7 +176,7 @@ func (c *Config) loadBackup(r *reader) error {
 }
 
 func (c *Config) loadJobs(r *reader) error {
-	for _, section := range r.ini.Sections {
+	for _, section := range r.doc.Sections {
 		if !strings.HasPrefix(section, "proxy_source_") {
 			continue
 		}

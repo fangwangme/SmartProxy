@@ -1,8 +1,9 @@
 .DS_Store
 
-# Local config (config.example.ini is the tracked reference)
+# Local config (config.example.toml is the tracked reference)
+config/config.toml
 *.ini
-!config/config.example.ini
+!config/config.example.toml
 
 # Process ID
 .smart_proxy.pid

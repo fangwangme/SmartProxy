@@ -15,7 +15,7 @@ func (c *Config) loadServer(r *reader) error {
 	if _, err := r.intVal("server", "production_threads", DefaultProductionThreads, 1, 256); err != nil {
 		return err
 	}
-	if _, ok := r.ini.Get("server", "production_threads"); ok {
+	if _, ok := r.doc.Get("server", "production_threads"); ok {
 		r.warn("[server] production_threads is deprecated and ignored; the Go service sizes itself.")
 	}
 	shutdown, err := r.floatVal("server", "shutdown_deadline_seconds", DefaultShutdownDeadlineSeconds, 1, 300)
@@ -26,7 +26,7 @@ func (c *Config) loadServer(r *reader) error {
 	if _, err := r.intVal("server", "background_workers", DefaultBackgroundWorkers, 1, 128); err != nil {
 		return err
 	}
-	if _, ok := r.ini.Get("server", "background_workers"); ok {
+	if _, ok := r.doc.Get("server", "background_workers"); ok {
 		r.warn("[server] background_workers is deprecated and ignored; the Go scheduler sizes itself.")
 	}
 	limit, err := r.intVal("server", "connection_limit", DefaultConnectionLimit, 1, 0)

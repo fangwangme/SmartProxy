@@ -32,7 +32,7 @@ Tests that need PostgreSQL use the `integration` build tag and
 SMARTPROXY_TEST_DSN="..." go test -race -count=1 -tags=integration ./...
 ```
 
-Configuration tests load real `.ini` files written to a temp
+Configuration tests load real `.toml` files written to a temp
 directory; do not build a config by hand, or a key that is not actually parsed
 silently falls back to its default.
 
@@ -72,14 +72,15 @@ being a file (a worktree) rather than a directory.
   Integration tests read the connection from
   `SMARTPROXY_TEST_DSN`, e.g.
   `host=$W/.local/pg/run port=55432 user=smartproxy_test dbname=smartproxy_test`.
-- **Config.** `.local/config.test.ini`, copied from `config/config.example.ini`
-  with `[server] port = 6999`, the `[database]` section pointing at the socket
+- **Config.** `.local/config.test.toml`, copied from `config/config.example.toml`
+  with `[server] port = 6999`, the `[database]` table pointing at the socket
   above, `[logging] log_dir = ./.local/logs` and `[backup] stats_backup_path =
   ./.local/data/proxy_stats_backup.json`. Start with
-  `./smartproxy serve --config .local/config.test.ini`.
+  `./smartproxy serve --config .local/config.test.toml`.
 - **Guard.** At startup the test version resolves the main checkout's
-  `config/config.ini` and exits with an error when its own database target
-  (host, port, database name) matches it. It never falls back to that file.
+  `config/config.toml` and exits with an error when its own database target
+  (host, port, database name) matches it. If the main checkout still has only
+  `config/config.ini`, a worktree run is refused until that file is migrated.
 - **Data.** Fixtures use synthetic TEST-NET addresses (`192.0.2.0/24`,
   `198.51.100.0/24`, `203.0.113.0/24`). Realistic data comes only from a
   sanitized export the owner places in `.local/data/` by hand.

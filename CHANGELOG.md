@@ -4,19 +4,24 @@
 > dependencies they mention (`src/`, `run.py`, `uv`, `.venv`, Waitress, curl)
 > were removed by the Go rewrite. They are kept as release history.
 
-## 3.3.9 — 2026-12-05 — PR #36: Go rewrite and v3.3.8 defect fixes
+## 3.3.9 — 2026-12-06 — PR #36: Go rewrite, TOML config, and v3.3.8 defect fixes
 
 This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/36).
 
 ### Added
 
 - **Single Go binary**: `go build -o smartproxy ./cmd/smartproxy` writes
-  `./smartproxy`; the React dashboard, the INI format, the HTTP API, the
-  feedback protocol and the `scoring_version = 2` backup format are unchanged.
+  `./smartproxy`; the React dashboard, the TOML config format, the HTTP API,
+  the feedback protocol and the `scoring_version = 2` backup format are the
+  contract.
 - **Built-in CLI**: `serve`, `start`, `stop`, `restart`, `status`, `logs`,
-  `backup`, `reload`, `doctor`, `version` and `help`. The shell launcher, the
-  Makefile, and the systemd/launchd templates are removed; one binary run from
-  the checkout is the whole interface.
+  `backup`, `reload`, `doctor`, `config migrate`, `version` and `help`. The
+  shell launcher, the Makefile, and the systemd/launchd templates are removed;
+  one binary run from the checkout is the whole interface.
+- **TOML configuration**: `config/config.toml` replaces the INI file. List
+  settings accept TOML arrays, native strings/numbers/booleans are accepted,
+  and `config migrate` converts a legacy INI file to TOML once. The service
+  does not read INI at runtime.
 - **`handout_id`**: every handout carries an id; a repeated report is answered
   as a duplicate, an id naming another source or proxy is refused with `400`,
   and an unknown id is scored as unmatched.
@@ -72,8 +77,9 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   multi-target decisions no longer report untested targets as failures, and a
   pending scheduler follow-up honours `SetNext` backoff.
 - Shutdown drains a pending feedback snapshot and any records added while it
-  was being retried. The INI parser accepts indented comments and whitespace,
-  and the built-in `start` sends child stderr to `smartproxy.stderr.log`.
+  was being retried. The legacy INI migration accepts indented comments and
+  whitespace, and the built-in `start` sends child stderr to
+  `smartproxy.stderr.log`.
 - A restarted service compresses the daily logs it missed before deleting
   expired ones. `log_retention_days` (default 3) controls retention, and
   `smartproxy.stderr.log` rotates to a single `.1` backup at 10 MiB.
@@ -95,6 +101,10 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 
 ### Changed
 
+- **Breaking:** the configuration format is TOML only and the default path is
+  `config/config.toml`. INI files are not read at startup, reload, or by
+  `doctor`; run `smartproxy config migrate` once before starting this release.
+  The setting names and table structure are otherwise unchanged.
 - Default validation target is `https://httpbin.org/get` and `anonymity_level`
   is left empty.
 - `validation_workers` defaults to 200 and

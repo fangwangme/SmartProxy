@@ -21,13 +21,13 @@ func TestNewRefusesADatabaseWithoutTheCurrentSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	configPath := filepath.Join(root, "config.ini")
+	configPath := filepath.Join(root, "config.toml")
 	body := fmt.Sprintf(`[database]
-host = %s
+host = %q
 port = %d
-dbname = %s
-user = %s
-password = %s
+dbname = %q
+user = %q
+password = %q
 `, cfg.Database.Host, cfg.Database.Port, cfg.Database.DBName,
 		cfg.Database.User, cfg.Database.Password)
 	if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {

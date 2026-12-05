@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Defaults are the values of config/config.example.ini. The example file is
+// Defaults are the values of config/config.example.toml. The example file is
 // the deployment reference; these constants are what a missing key falls back
 // to, and the drift check reports every key that only exists in the example.
 const (
@@ -234,7 +234,7 @@ type BackupConfig struct {
 type Config struct {
 	Root        string
 	TestVersion bool
-	Raw         *INI
+	Raw         *Document
 	Server      ServerConfig
 	Logging     LoggingConfig
 	Database    DatabaseConfig
@@ -248,16 +248,16 @@ type Config struct {
 	Warnings    []string
 }
 
-// Load reads, parses and validates a config file. Paths in the file resolve
-// against root, which is also where config.example.ini is looked up.
+// Load reads, parses and validates a TOML config file. Paths in the file
+// resolve against root, which is also where config.example.toml is looked up.
 func Load(path, root string) (*Config, error) {
-	raw, err := LoadINI(path)
+	raw, err := LoadTOML(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
 	cfg := &Config{Root: root, Raw: raw}
 	cfg.TestVersion = IsTestVersion(root)
-	r := &reader{ini: raw, warnings: &cfg.Warnings}
+	r := &reader{doc: raw, warnings: &cfg.Warnings}
 
 	if err := cfg.loadServer(r); err != nil {
 		return nil, err
@@ -293,7 +293,7 @@ func Load(path, root string) (*Config, error) {
 }
 
 type reader struct {
-	ini      *INI
+	doc      *Document
 	warnings *[]string
 }
 
@@ -302,7 +302,7 @@ func (r *reader) warn(format string, args ...any) {
 }
 
 func (r *reader) str(section, key, def string) string {
-	if value, ok := r.ini.Get(section, key); ok {
+	if value, ok := r.doc.Get(section, key); ok {
 		return value
 	}
 	return def

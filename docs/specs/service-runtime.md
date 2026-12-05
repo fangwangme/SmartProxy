@@ -205,7 +205,9 @@ At debug level it also records each handout and each feedback decision
 ## 11. Operation
 
 `./smartproxy <command> [--config <path>] [--debug] [--no-restore]`; with no
-command it prints help. `serve` runs in the foreground, and `start` detaches.
+command it prints help. The default config is `config/config.toml`; the
+service reads no other format. `serve` runs in the foreground, and `start`
+detaches.
 
 | Command | Behaviour |
 | --- | --- |
@@ -217,6 +219,7 @@ command it prints help. `serve` runs in the foreground, and `start` detaches.
 | `logs [-n N] [-f]` | tail the current log file; a bare `logs` follows, `-n N` prints recent lines and exits, `-f` follows |
 | `backup`, `reload` | call the endpoint, parse the JSON reply, print the summary |
 | `doctor` | config syntax and drift, database reachability and schema, dashboard build, backup age and readability, port |
+| `config migrate [--config PATH] [--output PATH] [--force]` | convert a legacy INI file to TOML; the service never loads INI |
 | `version`, `help` | |
 
 Every command exits `0` on success and non-zero on any failure, timeout, or
@@ -245,10 +248,9 @@ its database target matches the production config's. The recipe is
 **Unchanged:** the HTTP routes, methods, status codes, and response fields;
 the feedback status protocol; the two-speed scoring formulas and defaults; the
 candidate pool, its strategies, the premium contract, and the outage guard's
-thresholds; the INI subset the deployments use and every existing key; the
-`scoring_version = 2` backup format, readable in both directions; the
-Prometheus metric names and labels that exist in v3.3.8; the CLI's command
-names.
+thresholds; every existing setting; the `scoring_version = 2` backup format,
+readable in both directions; the Prometheus metric names and labels that exist
+in v3.3.8; the CLI's command names.
 
 **Intentionally changed:**
 
@@ -265,7 +267,7 @@ names.
 | Browsers | `Access-Control-Allow-Origin: *` everywhere | section 2 |
 | Shutdown | flush and backup while HTTP still runs; two backups on `stop` | section 6 |
 | Reload | re-fetches every source | keeps unchanged jobs' schedules; a new source starts at the prior instead of copying another source's scores |
-| INI parser | full ConfigParser dialect | sections, `key = value` / `key: value`, and full-line comments; continuation lines, `[DEFAULT]`, and `%(interpolation)` are rejected at load with a line number |
+| Configuration format | INI | TOML only, default `config/config.toml`; the service refuses `.ini` and `config migrate` converts a legacy file offline |
 | Schema check | none; queries failed later | startup refuses a database without the v3.3.9 columns and tables, naming `config/database_setup.sql` |
 | Defaults | code and example disagreed on four keys | example values are the defaults; `validation_workers` 200, `validation_supplement_threshold` 500 |
 | Launcher | 434-line shell script | built-in CLI |

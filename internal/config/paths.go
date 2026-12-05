@@ -6,6 +6,17 @@ import (
 	"strings"
 )
 
+// DefaultPath is the checkout's config file. TOML is the only supported
+// runtime format; the legacy INI file is read only by `config migrate`.
+func DefaultPath(root string) string {
+	return filepath.Join(root, "config", "config.toml")
+}
+
+// ExamplePath is the tracked reference config in the same format.
+func ExamplePath(root string) string {
+	return filepath.Join(root, "config", "config.example.toml")
+}
+
 // ResolvePath resolves a config path against the project root, expanding "~".
 func ResolvePath(root, raw string) (string, error) {
 	path := raw

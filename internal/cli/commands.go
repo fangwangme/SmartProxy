@@ -156,7 +156,7 @@ func doctor(root string, opts options, stdout, stderr io.Writer) int {
 		cfg.Backup.Path = config.NoRestorePath(cfg.Backup.Path)
 	}
 	fmt.Fprintln(stdout, "config: OK")
-	drift := cfg.CheckDrift(filepath.Join(root, "config", "config.example.ini"))
+	drift := cfg.CheckDrift(config.ExamplePath(root))
 	switch {
 	case !drift.Checked:
 		fmt.Fprintln(stdout, "config drift: example not readable")
@@ -215,6 +215,28 @@ func doctor(root string, opts options, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "port %d: available\n", cfg.Server.Port)
 	}
 	return exitCode
+}
+
+func migrateConfig(root string, opts options, stdout, stderr io.Writer) int {
+	input := opts.config
+	if !opts.configSet {
+		input = filepath.Join(root, "config", "config.ini")
+	}
+	output := opts.output
+	if output == "" {
+		if strings.EqualFold(filepath.Ext(input), ".toml") {
+			fmt.Fprintln(stderr, "config migrate: input is already TOML")
+			return 1
+		}
+		output = strings.TrimSuffix(input, filepath.Ext(input)) + ".toml"
+	}
+	sections, keys, err := config.MigrateINI(input, output, opts.force)
+	if err != nil {
+		fmt.Fprintf(stderr, "config migrate failed: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Migrated %s -> %s (%d sections, %d keys)\n", input, output, sections, keys)
+	return 0
 }
 
 func fileSizeLabel(path string) string {

@@ -32,6 +32,22 @@ func TestServeIsExplicit(t *testing.T) {
 	}
 }
 
+func TestConfigMigrateParsesInputOutputAndForce(t *testing.T) {
+	opts, err := parseArgs([]string{"config", "migrate", "--config", "legacy.ini", "--output", "new.toml", "--force"}, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.command != "config-migrate" {
+		t.Fatalf("command = %q, want config-migrate", opts.command)
+	}
+	if !opts.configSet || opts.config != filepath.Join("/root", "legacy.ini") {
+		t.Fatalf("config = %q (set=%v)", opts.config, opts.configSet)
+	}
+	if opts.output != filepath.Join("/root", "new.toml") || !opts.force {
+		t.Fatalf("output = %q force=%v", opts.output, opts.force)
+	}
+}
+
 func TestServeAcceptsTheInternalReadyDescriptor(t *testing.T) {
 	opts, err := parseArgs([]string{"serve", "--ready-fd=3"}, "/root")
 	if err != nil {
@@ -111,7 +127,7 @@ func TestStatusNotRunningIsInformational(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "config"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(root, "config", "config.ini")
+	configPath := filepath.Join(root, "config", "config.toml")
 	if err := os.WriteFile(configPath, []byte("[server]\nport = 65534\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

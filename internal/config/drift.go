@@ -13,7 +13,7 @@ type Drift struct {
 // CheckDrift compares the live file against the example. Proxy-source and
 // per-source pool sections are per-deployment and are never diffed.
 func (c *Config) CheckDrift(examplePath string) Drift {
-	example, err := LoadINI(examplePath)
+	example, err := LoadTOML(examplePath)
 	if err != nil {
 		return Drift{}
 	}

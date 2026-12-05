@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -198,7 +197,7 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 	for _, warning := range next.Warnings {
 		m.logger.Warn(warning)
 	}
-	m.logDrift(next.CheckDrift(filepath.Join(m.root, "config", "config.example.ini")))
+	m.logDrift(next.CheckDrift(config.ExamplePath(m.root)))
 	m.logPools("candidate pool rebuilt", snapshot)
 	m.logger.Info("configuration reloaded",
 		"added_jobs", addedJobs, "removed_jobs", removedJobs,

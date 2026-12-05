@@ -118,7 +118,7 @@ func New(ctx context.Context, root, configPath, restoreMode string, logger *slog
 			"readiness_validation_max_age", cfg.Server.ReadinessValidationMaxAge,
 			"required", time.Duration(cfg.Validator.WindowMinutes)*time.Minute+cfg.Scheduler.ValidationInterval)
 	}
-	drift := cfg.CheckDrift(filepath.Join(root, "config", "config.example.ini"))
+	drift := cfg.CheckDrift(config.ExamplePath(root))
 	app.logDrift(drift)
 	return app, nil
 }
@@ -411,7 +411,7 @@ func (a *App) logDrift(drift config.Drift) {
 		return
 	}
 	if len(drift.Missing) > 0 {
-		a.logger.Warn("config drift: keys in config.example.ini are missing and fall back to defaults",
+		a.logger.Warn("config drift: keys in config.example.toml are missing and fall back to defaults",
 			"count", len(drift.Missing))
 		for _, entry := range drift.Missing {
 			a.logger.Warn("[config-drift] missing", "entry", entry)

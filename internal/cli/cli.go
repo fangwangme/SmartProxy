@@ -16,6 +16,9 @@ import (
 type options struct {
 	command   string
 	config    string
+	configSet bool
+	output    string
+	force     bool
 	debug     bool
 	noRestore bool
 	tailLines int
@@ -59,6 +62,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return endpointCommand(root, opts, "reload-sources", stdout, stderr)
 	case "doctor":
 		return doctor(root, opts, stdout, stderr)
+	case "config-migrate":
+		return migrateConfig(root, opts, stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, version.Display(config.IsTestVersion(root)))
 		return 0
@@ -72,19 +77,38 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 func parseArgs(args []string, root string) (options, error) {
-	opts := options{command: "help", tailLines: 20, config: filepath.Join(root, "config", "config.ini")}
+	opts := options{command: "help", tailLines: 20, config: config.DefaultPath(root)}
 	commandSet := false
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		switch {
+		case arg == "config" && index+1 < len(args) && args[index+1] == "migrate":
+			if commandSet {
+				return opts, fmt.Errorf("unexpected argument: %s", args[index+1])
+			}
+			opts.command = "config-migrate"
+			commandSet = true
+			index++
 		case arg == "--config":
 			if index+1 >= len(args) {
 				return opts, errors.New("--config requires a path")
 			}
 			index++
 			opts.config = args[index]
+			opts.configSet = true
 		case strings.HasPrefix(arg, "--config="):
 			opts.config = strings.TrimPrefix(arg, "--config=")
+			opts.configSet = true
+		case arg == "--output":
+			if index+1 >= len(args) {
+				return opts, errors.New("--output requires a path")
+			}
+			index++
+			opts.output = args[index]
+		case strings.HasPrefix(arg, "--output="):
+			opts.output = strings.TrimPrefix(arg, "--output=")
+		case arg == "--force":
+			opts.force = true
 		case arg == "--debug":
 			opts.debug = true
 		case arg == "--no-restore":
@@ -135,6 +159,14 @@ func parseArgs(args []string, root string) (options, error) {
 	}
 	if abs, err := filepath.Abs(opts.config); err == nil {
 		opts.config = abs
+	}
+	if opts.output != "" {
+		if !filepath.IsAbs(opts.output) {
+			opts.output = filepath.Join(root, opts.output)
+		}
+		if abs, err := filepath.Abs(opts.output); err == nil {
+			opts.output = abs
+		}
 	}
 	return opts, nil
 }

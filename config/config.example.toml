@@ -22,35 +22,35 @@ readiness_min_usable_pool = 1
 # records nothing. Whether the checks passed is reported, not required.
 readiness_validation_max_age_seconds = 2400
 readiness_flush_max_age_seconds = 180
-# Comma-separated list of remote IPs allowed for external APIs and dashboard pages.
+# Array of remote IPs allowed for external APIs and dashboard pages.
 # Localhost (127.0.0.1 / ::1) is always allowed automatically.
 # Internal-only endpoints (/health, /live, /ready, /metrics, /reload-sources,
 # /backup-stats) are localhost-only, and refuse any request carrying forwarding
 # headers: reach them directly, never through a reverse proxy.
-allowed_ips = 192.0.2.10
+allowed_ips = ["192.0.2.10"]
 # Trust X-Forwarded-For only when the direct peer is in trusted_proxy_ips.
 # The server passes forwarding headers through; this list is the one authority.
 trust_proxy_headers = false
-trusted_proxy_ips =
-# Comma-separated origins allowed to read /api/* responses cross-origin. Empty
+trusted_proxy_ips = []
+# Array of origins allowed to read /api/* responses cross-origin. Empty
 # by default: the dashboard is same-origin and needs none. No route ever
 # answers Access-Control-Allow-Origin: *.
-cors_allowed_origins =
+cors_allowed_origins = []
 
 [logging]
 # Relative paths are resolved from the project root.
-log_dir = ./.local/logs
-log_file_base_name = proxy
+log_dir = "./.local/logs"
+log_file_base_name = "proxy"
 # Daily files kept, including today. Finished files are gzipped; older files
 # are deleted at startup and at the midnight rollover.
 log_retention_days = 3
 
 [database]
-host = localhost
+host = "localhost"
 port = 5432
-dbname = proxy_db
-user = proxy_user
-password = your_password_here
+dbname = "proxy_db"
+user = "proxy_user"
+password = "your_password_here"
 min_connections = 2
 max_connections = 50
 write_max_retries = 3
@@ -62,9 +62,9 @@ query_timeout_seconds = 15
 # Target website for validating proxy liveness. HTTPS exercises the CONNECT
 # tunnel real scraping depends on, so anonymity is no longer measured and
 # anonymity_level is left empty. Switching back to HTTP is a config change.
-validation_target = https://httpbin.org/get
-# Optional comma-separated targets. A proxy must pass validation_success_threshold targets.
-validation_targets = https://httpbin.org/get
+validation_target = "https://httpbin.org/get"
+# Optional array of targets. A proxy must pass validation_success_threshold targets.
+validation_targets = ["https://httpbin.org/get"]
 validation_success_threshold = 1
 # A target counts as reachable after this many successes in a batch. It feeds
 # the target-health diagnostic in the log and /ready only: every completed
@@ -127,10 +127,10 @@ backoff_transient_max_s = 300
 
 
 [sources]
-# A comma-separated list of all predefined, valid source names.
-predefined_sources = default, insolvencydirect
+# Array of all predefined, valid source names.
+predefined_sources = ["default", "insolvencydirect"]
 # If a request uses a source not in the list above, it is mapped to this one.
-default_source = default
+default_source = "default"
 
 
 [source_pool]
@@ -188,7 +188,7 @@ proxy_inflight_timeout_seconds = 120
 # Softmax at 14 gives a proxy scoring 14 points higher e times the traffic.
 # Every weight is positive except tiered at 100%, so weighting decides how
 # often a pool member is drawn, never whether the pool can serve.
-selection_strategy = softmax
+selection_strategy = "softmax"
 selection_weight_floor = 1.0
 softmax_temperature = 14.0
 # The number of proxies to place in the high-performance (top) tier.
@@ -260,7 +260,7 @@ outage_recovery_baseline_ratio = 0.3
 [backup]
 stats_backup_enabled = true
 stats_backup_interval_seconds = 300
-stats_backup_path = ./.local/data/proxy_stats_backup.json
+stats_backup_path = "./.local/data/proxy_stats_backup.json"
 # Startup restores the backup only if it was generated at most this many hours
 # ago, by the timestamp recorded inside it (never the file's mtime). An older
 # one is skipped and every proxy starts at the prior. This bounds the restore
@@ -276,72 +276,72 @@ stats_restore_max_age_hours = 12
 
 [proxy_source_http_list_A]
 # The URL of the proxy list.
-url = https://raw.githubusercontent.com/tuanminpay/live-proxy/master/http.txt
+url = "https://raw.githubusercontent.com/tuanminpay/live-proxy/master/http.txt"
 # The update interval for this specific source in minutes.
 update_interval_minutes = 10
 # (Optional) If the file contains ip:port format, this protocol will be prepended.
-default_protocol = http
+default_protocol = "http"
 
 [proxy_source_socks5_list_B]
-url = https://raw.githubusercontent.com/tuanminpay/live-proxy/master/socks5.txt
+url = "https://raw.githubusercontent.com/tuanminpay/live-proxy/master/socks5.txt"
 update_interval_minutes = 10
-default_protocol = socks5
+default_protocol = "socks5"
 
 [proxy_source_http_list_C]
-url = https://raw.githubusercontent.com/handeveloper1/Proxy/refs/heads/main/Proxies-Ercin/http.txt
+url = "https://raw.githubusercontent.com/handeveloper1/Proxy/refs/heads/main/Proxies-Ercin/http.txt"
 update_interval_minutes = 10
-default_protocol = http
+default_protocol = "http"
 
 [proxy_source_socks5_list_D]
-url = https://raw.githubusercontent.com/databay-labs/free-proxy-list/refs/heads/master/socks5.txt
+url = "https://raw.githubusercontent.com/databay-labs/free-proxy-list/refs/heads/master/socks5.txt"
 update_interval_minutes = 3
-default_protocol = socks5
+default_protocol = "socks5"
 
 
 [proxy_source_http_list_E]
-url = https://raw.githubusercontent.com/databay-labs/free-proxy-list/refs/heads/master/http.txt
+url = "https://raw.githubusercontent.com/databay-labs/free-proxy-list/refs/heads/master/http.txt"
 update_interval_minutes = 3
-default_protocol = http
+default_protocol = "http"
 
 [proxy_source_http_list_G]
-url = https://raw.githubusercontent.com/claude89757/free_https_proxies/refs/heads/main/https_proxies.txt
+url = "https://raw.githubusercontent.com/claude89757/free_https_proxies/refs/heads/main/https_proxies.txt"
 update_interval_minutes = 3
-default_protocol = http
+default_protocol = "http"
 
 [proxy_source_http_list_H]
-url = https://raw.githubusercontent.com/dpangestuw/Free-Proxy/refs/heads/main/http_proxies.txt
+url = "https://raw.githubusercontent.com/dpangestuw/Free-Proxy/refs/heads/main/http_proxies.txt"
 update_interval_minutes = 5
-default_protocol = http
+default_protocol = "http"
 
 [proxy_source_socks5_list_I]
-url = https://raw.githubusercontent.com/dpangestuw/Free-Proxy/refs/heads/main/socks5_proxies.txt
+url = "https://raw.githubusercontent.com/dpangestuw/Free-Proxy/refs/heads/main/socks5_proxies.txt"
 update_interval_minutes = 5
-default_protocol = socks5
+default_protocol = "socks5"
 
 [proxy_source_http_list_J]
-url = https://raw.githubusercontent.com/proxifly/free-proxy-list/refs/heads/main/proxies/protocols/http/data.txt
+url = "https://raw.githubusercontent.com/proxifly/free-proxy-list/refs/heads/main/proxies/protocols/http/data.txt"
 update_interval_minutes = 10
-default_protocol = http
+default_protocol = "http"
 
 
 [proxy_source_http_list_K]
-url = https://raw.githubusercontent.com/casa-ls/proxy-list/refs/heads/main/http
+url = "https://raw.githubusercontent.com/casa-ls/proxy-list/refs/heads/main/http"
 update_interval_minutes = 10
-default_protocol = http
+default_protocol = "http"
 
 [proxy_source_http_list_L]
-url = https://raw.githubusercontent.com/casa-ls/proxy-list/refs/heads/main/socks5
+url = "https://raw.githubusercontent.com/casa-ls/proxy-list/refs/heads/main/socks5"
 update_interval_minutes = 10
-default_protocol = socks5
+default_protocol = "socks5"
 
 
 [proxy_source_http_list_M]
-url = https://raw.githubusercontent.com/r00tee/Proxy-List/refs/heads/main/Https.txt
+url = "https://raw.githubusercontent.com/r00tee/Proxy-List/refs/heads/main/Https.txt"
 update_interval_minutes = 3
-default_protocol = http
+default_protocol = "http"
 
 
 [proxy_source_http_list_N]
-url = https://raw.githubusercontent.com/r00tee/Proxy-List/refs/heads/main/Socks5.txt
+url = "https://raw.githubusercontent.com/r00tee/Proxy-List/refs/heads/main/Socks5.txt"
 update_interval_minutes = 3
-default_protocol = socks5
+default_protocol = "socks5"

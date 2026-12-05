@@ -53,7 +53,7 @@ func (c *Config) loadSourcePool(r *reader) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := r.ini.Get("source_pool", "weighted_selection_enabled"); ok {
+	if _, ok := r.doc.Get("source_pool", "weighted_selection_enabled"); ok {
 		r.warn("[source_pool] weighted_selection_enabled is deprecated; use selection_strategy.")
 	}
 	strategy := strings.ToLower(strings.TrimSpace(r.str("source_pool", "selection_strategy", DefaultSelectionStrategy)))
@@ -173,7 +173,7 @@ func loadOverrides(r *reader, predefined []string) (map[string]PoolOverride, err
 		known[source] = true
 	}
 	overrides := map[string]PoolOverride{}
-	for _, section := range r.ini.Sections {
+	for _, section := range r.doc.Sections {
 		if !strings.HasPrefix(section, "source_pool.") {
 			continue
 		}
@@ -182,7 +182,7 @@ func loadOverrides(r *reader, predefined []string) (map[string]PoolOverride, err
 			return nil, fmt.Errorf("[%s] names a source that is not in [sources] predefined_sources", section)
 		}
 		override := PoolOverride{}
-		for _, key := range r.ini.Options(section) {
+		for _, key := range r.doc.Options(section) {
 			switch key {
 			case "candidate_pool_size":
 				value, err := r.intVal(section, key, 1, 1, 0)
