@@ -28,7 +28,7 @@ func serve(root string, opts options, restoreMode string, stderr io.Writer) int 
 	if info, err := os.Stderr.Stat(); err == nil {
 		interactive = info.Mode()&os.ModeCharDevice != 0
 	}
-	logger, sink, err := logging.New(logDir, cfg.Logging.BaseName, opts.debug, interactive)
+	logger, sink, err := logging.New(logDir, cfg.Logging.BaseName, cfg.Logging.RetentionDays, opts.debug, interactive)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

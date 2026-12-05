@@ -17,7 +17,7 @@ var restartRequired = []string{
 	"[server] port",
 	"[server] production_threads / background_workers / connection_limit",
 	"[source_pool] proxy_inflight_timeout_seconds",
-	"[logging] log_dir / log_file_base_name",
+	"[logging] log_dir / log_file_base_name / log_retention_days",
 }
 
 // Reload re-reads the config, validates it, queries the database and then

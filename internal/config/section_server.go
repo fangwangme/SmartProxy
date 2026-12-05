@@ -80,6 +80,11 @@ func (c *Config) loadLogging(r *reader) error {
 	if c.Logging.BaseName == "" {
 		return fmt.Errorf("[logging] log_file_base_name must not be empty")
 	}
+	retention, err := r.intVal("logging", "log_retention_days", DefaultLogRetentionDays, 1, 365)
+	if err != nil {
+		return err
+	}
+	c.Logging.RetentionDays = retention
 	return nil
 }
 

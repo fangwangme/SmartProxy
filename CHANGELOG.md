@@ -30,7 +30,8 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - **`GET /api/status`**: version, pool counts, validation state, per-source
   outage-guard state and unmatched feedback.
 - **New keys**: `[server] cors_allowed_origins`; `[database]
-  query_timeout_seconds`; `[validator] validation_connect_timeout_s`,
+  query_timeout_seconds`; `[logging] log_retention_days`; `[validator]
+  validation_connect_timeout_s`,
   `failed_backoff_max_hours`, `validation_tls_insecure_skip_verify`; `[fetcher]
   max_response_bytes`.
 
@@ -70,6 +71,9 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - Shutdown drains a pending feedback snapshot and any records added while it
   was being retried. The INI parser accepts indented comments and whitespace,
   and the built-in `start` sends child stderr to `smartproxy.stderr.log`.
+- A restarted service compresses the daily logs it missed before deleting
+  expired ones. `log_retention_days` (default 3) controls retention, and
+  `smartproxy.stderr.log` rotates to a single `.1` backup at 10 MiB.
 
 ### Changed
 

@@ -172,11 +172,15 @@ is missing.
 
 ## 10. Logging
 
-The service writes a daily file `<log_dir>/<base>_YYYY-MM-DD.log`, keeping
-three days. Anything the runtime writes outside the logger - panics, fatal
-runtime errors - goes to `<log_dir>/smartproxy.stderr.log`, a file that is
-never rotated or deleted by the service, so crash output survives midnight;
-`status` and `doctor` show its path and size.
+The service writes a daily file `<log_dir>/<base>_YYYY-MM-DD.log`, compresses
+completed files to `.gz`, and keeps `log_retention_days` daily files (default
+3, including today). Older `.log` / `.log.gz` files are deleted at startup and
+at the midnight rollover; a service restarted every day also compresses the
+previous files it did not roll over itself. When started in the background,
+anything the runtime writes outside the logger - panics, fatal runtime errors -
+goes to `<log_dir>/smartproxy.stderr.log`. That file rotates to a single `.1`
+backup at 10 MiB and is not part of the daily retention; `status` and `doctor`
+show its path and size.
 
 The operator debugs production by reading these logs, so the log is part of
 the contract. At the default level it records, each on one line with
@@ -261,7 +265,8 @@ labels that exist in v3.3.8; the CLI's command names.
 | Launcher | 434-line shell script | built-in CLI |
 
 **New keys:** `[server] cors_allowed_origins`; `[database]
-query_timeout_seconds`; `[validator] validation_connect_timeout_s`,
+query_timeout_seconds`; `[logging] log_retention_days`; `[validator]
+validation_connect_timeout_s`,
 `failed_backoff_max_hours`, `validation_tls_insecure_skip_verify`; `[fetcher]
 max_response_bytes`. `[server] production_threads` is accepted with a
 deprecation warning and ignored. `[fetcher] curl_retries` and

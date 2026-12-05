@@ -50,6 +50,10 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 		return 1
 	}
 	stderrPath := logging.StderrPath(logDir)
+	if err := logging.PrepareStderr(stderrPath, logging.StderrMaxBytes); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	stderrFile, err := os.OpenFile(stderrPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

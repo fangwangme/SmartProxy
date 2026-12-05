@@ -287,9 +287,10 @@ reference: every key, its default, and a comment. The keys that matter most:
 `query_timeout_seconds` (15) bounds every query; `write_max_retries` and
 `write_retry_base_ms` retry serialization failures and deadlocks.
 
-**`[logging]`**: `log_dir` (`./.local/logs`) and the log file name; restart-only.
-The service keeps three daily files and writes crash output to
-`smartproxy.stderr.log`, which it never rotates.
+**`[logging]`**: `log_dir` (`./.local/logs`), `log_file_base_name`, and
+`log_retention_days` (3); restart-only. Completed daily files are gzipped and
+older `.log` / `.log.gz` files are deleted. Background crash output goes to
+`smartproxy.stderr.log`, which rotates to `.1` at 10 MiB and keeps one backup.
 
 **`[sources]`**
 - `predefined_sources`: the source names clients may request.

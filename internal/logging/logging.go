@@ -15,25 +15,46 @@ import (
 	"time"
 )
 
+const (
+	// DefaultRetentionDays is the number of daily files kept when the config
+	// leaves log_retention_days unset. It includes the current day.
+	DefaultRetentionDays = 3
+	// StderrMaxBytes is the size at which the crash-output file rotates to a
+	// single .1 backup. Crash output is not part of the daily rotation because
+	// it can arrive without going through the logger.
+	StderrMaxBytes int64 = 10 << 20
+)
+
 // Sink is the rotating daily log file.
 type Sink struct {
-	mu   sync.Mutex
-	dir  string
-	base string
-	day  string
-	file *os.File
+	mu            sync.Mutex
+	dir           string
+	base          string
+	retentionDays int
+	day           string
+	file          *os.File
 }
 
 // New opens the daily log and returns a logger. The caller closes the sink.
-func New(dir, base string, debug bool, stderrTTY bool) (*slog.Logger, *Sink, error) {
+func New(dir, base string, retentionDays int, debug bool, stderrTTY bool) (*slog.Logger, *Sink, error) {
+	return newAt(dir, base, retentionDays, debug, stderrTTY, time.Now())
+}
+
+func newAt(dir, base string, retentionDays int, debug bool, stderrTTY bool, now time.Time) (*slog.Logger, *Sink, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, nil, err
 	}
-	sink := &Sink{dir: dir, base: base}
-	if err := sink.open(time.Now()); err != nil {
+	if retentionDays < 1 {
+		retentionDays = DefaultRetentionDays
+	}
+	sink := &Sink{dir: dir, base: base, retentionDays: retentionDays}
+	if err := sink.open(now); err != nil {
 		return nil, nil, err
 	}
-	sink.removeOld(time.Now())
+	// A service restarted every day never reaches the midnight rollover, so
+	// compress the files it missed before deleting anything outside retention.
+	sink.removeOld(now)
+	sink.compressPast(now)
 	level := slog.LevelInfo
 	if debug {
 		level = slog.LevelDebug
@@ -47,9 +68,33 @@ func New(dir, base string, debug bool, stderrTTY bool) (*slog.Logger, *Sink, err
 	return slog.New(handler), sink, nil
 }
 
-// StderrPath is the crash-output file the launcher never rotates.
+// StderrPath is the crash-output file. When started in the background it
+// rotates to .1 at StderrMaxBytes; one previous file is kept.
 func StderrPath(dir string) string {
 	return filepath.Join(dir, "smartproxy.stderr.log")
+}
+
+// PrepareStderr rotates the crash-output file when it has reached maxBytes.
+// It is called before the background child opens the file for append.
+func PrepareStderr(path string, maxBytes int64) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory", path)
+	}
+	if maxBytes <= 0 || info.Size() < maxBytes {
+		return nil
+	}
+	backup := path + ".1"
+	if err := os.Remove(backup); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(path, backup)
 }
 
 func (s *Sink) open(now time.Time) error {
@@ -72,14 +117,11 @@ func (s *Sink) Write(data []byte) (int, error) {
 	defer s.mu.Unlock()
 	now := time.Now()
 	if s.file == nil || now.Format("2006-01-02") != s.day {
-		previous := s.day
 		if err := s.open(now); err != nil {
 			return 0, err
 		}
-		if previous != "" {
-			s.compress(previous)
-			s.removeOld(now)
-		}
+		s.removeOld(now)
+		s.compressPast(now)
 	}
 	return s.file.Write(data)
 }
@@ -98,6 +140,29 @@ func (s *Sink) Close() error {
 		return err
 	}
 	return closeErr
+}
+
+func (s *Sink) compressPast(now time.Time) {
+	today := now.Format("2006-01-02")
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	prefix := s.base + "_"
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".log") {
+			continue
+		}
+		day := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".log")
+		if day == today {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", day); err != nil {
+			continue
+		}
+		s.compress(day)
+	}
 }
 
 func (s *Sink) compress(day string) {
@@ -132,7 +197,7 @@ func (s *Sink) compress(day string) {
 }
 
 func (s *Sink) removeOld(now time.Time) {
-	cutoff := now.AddDate(0, 0, -2).Format("2006-01-02")
+	cutoff := now.AddDate(0, 0, 1-s.retentionDays).Format("2006-01-02")
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return

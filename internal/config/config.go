@@ -23,6 +23,7 @@ const (
 	DefaultReadinessFlushMaxAge        = 180.0
 	DefaultLogDir                      = "./.local/logs"
 	DefaultLogFileBaseName             = "proxy"
+	DefaultLogRetentionDays            = 3
 	DefaultDBName                      = "proxy_db"
 	DefaultDBMinConnections            = 2
 	DefaultDBMaxConnections            = 50
@@ -117,8 +118,9 @@ type ServerConfig struct {
 
 // LoggingConfig is the [logging] section.
 type LoggingConfig struct {
-	Dir      string
-	BaseName string
+	Dir           string
+	BaseName      string
+	RetentionDays int
 }
 
 // DatabaseConfig is the [database] section.

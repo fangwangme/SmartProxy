@@ -38,6 +38,9 @@ func TestExampleConfigLoadsAndDriftIsClean(t *testing.T) {
 	if cfg.Backup.Interval.Minutes() != 5 {
 		t.Fatalf("stats_backup_interval_seconds default = %v, want 5m", cfg.Backup.Interval)
 	}
+	if cfg.Logging.RetentionDays != 3 {
+		t.Fatalf("log_retention_days = %d, want 3", cfg.Logging.RetentionDays)
+	}
 	if !strings.HasPrefix(cfg.Validator.Targets[0], "https://") {
 		t.Fatalf("validation target = %q, want https", cfg.Validator.Targets[0])
 	}
@@ -180,5 +183,39 @@ func TestProductionTargetTreatsLoopbackAliasesAsEqual(t *testing.T) {
 	cfg.Database.DBName = "proxy_db"
 	if err := cfg.CheckProductionTarget(); err == nil {
 		t.Fatal("expected the loopback alias of the production database to be refused")
+	}
+}
+
+func TestLogRetentionMustBePositive(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(repoRoot(t), "config", "config.example.ini"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(source), "log_retention_days = 3", "log_retention_days = 0", 1)
+	path := filepath.Join(t.TempDir(), "config.ini")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, repoRoot(t)); err == nil {
+		t.Fatal("expected log_retention_days = 0 to fail")
+	}
+}
+
+func TestLogRetentionFallsBackToThreeDays(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(repoRoot(t), "config", "config.example.ini"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(source), "log_retention_days = 3\n", "", 1)
+	path := filepath.Join(t.TempDir(), "config.ini")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Logging.RetentionDays != 3 {
+		t.Fatalf("log_retention_days = %d, want 3", cfg.Logging.RetentionDays)
 	}
 }
