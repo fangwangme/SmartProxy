@@ -276,8 +276,10 @@ validation_connect_timeout_s`,
 `failed_backoff_max_hours`, `validation_tls_insecure_skip_verify`; `[fetcher]
 max_response_bytes`. `[server] production_threads` and `background_workers`
 are accepted with deprecation warnings and ignored; the Go scheduler sizes
-itself. `[fetcher] curl_retries` and
-`curl_retry_delay_s` keep their names and govern the Go fetcher's retries.
+itself. `[source_pool] weighted_selection_enabled` is accepted with a warning;
+when no explicit `selection_strategy` is set it selects `tiered`. `[fetcher]
+curl_retries` and `curl_retry_delay_s` keep their names and govern the Go
+fetcher's retries.
 
 **Schema:** `proxies` gains `consecutive_failures`, `next_validate_after` and
 `last_seen_at`, and indexes for the validation queues. These are additive:

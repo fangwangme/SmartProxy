@@ -310,6 +310,8 @@ older `.log` / `.log.gz` files are deleted. Background crash output goes to
 - `selection_strategy` (`softmax`), `softmax_temperature` (14),
   `selection_weight_floor`, `top_tier_load_percentage`: how the ranked slots
   are weighted. Options are `uniform`, `tiered`, `weighted` and `softmax`.
+  The old `weighted_selection_enabled` is accepted with a warning and selects
+  `tiered` when no explicit strategy is set.
 - `reliability_prior` (0.05), `reliability_slow_alpha` (0.12),
   `reliability_fast_alpha` (0.30), `reliability_decay_half_life_hours` (24):
   the scoring model.
