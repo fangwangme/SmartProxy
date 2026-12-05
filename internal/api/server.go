@@ -45,6 +45,7 @@ type Server struct {
 	service   Service
 	logger    *slog.Logger
 	staticDir string
+	httpMu    sync.Mutex
 	http      *http.Server
 	inflight  sync.WaitGroup
 }
@@ -246,27 +247,33 @@ func writeError(writer http.ResponseWriter, status int, message string) {
 
 // ListenAndServe binds the configured port with bounded timeouts.
 func (s *Server) ListenAndServe(port, connectionLimit int) error {
-	listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
-	if err != nil {
-		return err
-	}
-	listener = netutil.LimitListener(listener, connectionLimit)
-	s.http = &http.Server{
+	server := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 * 1024,
 	}
+	s.httpMu.Lock()
+	s.http = server
+	s.httpMu.Unlock()
+	listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+	if err != nil {
+		return err
+	}
+	listener = netutil.LimitListener(listener, connectionLimit)
 	s.logger.Info("serving", "address", listener.Addr().String())
-	return s.http.Serve(listener)
+	return server.Serve(listener)
 }
 
 // Shutdown drains HTTP requests.
 func (s *Server) Shutdown(ctx context.Context) error {
-	if s.http == nil {
+	s.httpMu.Lock()
+	server := s.http
+	s.httpMu.Unlock()
+	if server == nil {
 		return nil
 	}
-	return s.http.Shutdown(ctx)
+	return server.Shutdown(ctx)
 }
 
 // WaitInflight waits for handler goroutines until the context ends.
@@ -284,7 +291,10 @@ func (s *Server) WaitInflight(ctx context.Context) {
 
 // Close force-closes connections that outlived the drain budget.
 func (s *Server) Close() {
-	if s.http != nil {
-		_ = s.http.Close()
+	s.httpMu.Lock()
+	server := s.http
+	s.httpMu.Unlock()
+	if server != nil {
+		_ = server.Close()
 	}
 }
