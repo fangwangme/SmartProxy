@@ -1,5 +1,74 @@
 # Changelog
 
+> Entries before 3.3.9 describe the Python service; the paths, commands and
+> dependencies they mention (`src/`, `run.py`, `uv`, `.venv`, Waitress, curl)
+> were removed by the Go rewrite. They are kept as release history.
+
+## 3.3.9 — 2026-12-05 — PR #36: Go rewrite and v3.3.8 defect fixes
+
+This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/36).
+
+### Added
+
+- **Single Go binary**: `make build` writes `.local/bin/smartproxy`; the React
+  dashboard, the INI format, the HTTP API, the feedback protocol and the
+  `scoring_version = 2` backup format are unchanged.
+- **Built-in CLI**: `serve`, `start`, `stop`, `restart`, `status`, `logs`,
+  `backup`, `reload`, `doctor`, `version` and `help`; `scripts/start_proxy.sh`
+  is a thin shim that works from any directory.
+- **`handout_id`**: every handout carries an id; a repeated report is answered
+  as a duplicate, an id naming another source or proxy is refused with `400`,
+  and an unknown id is scored as unmatched.
+- **New metrics**: `smartproxy_feedback_duplicate_total`,
+  `smartproxy_feedback_mismatch_total`,
+  `smartproxy_feedback_dedup_evictions_total`,
+  `smartproxy_scheduler_pending_jobs{job=...}`,
+  `smartproxy_feedback_buffer_entries`,
+  `smartproxy_feedback_buffer_oldest_age_seconds` and
+  `smartproxy_reserve_proxies`.
+- **`GET /api/status`**: version, pool counts, validation state, per-source
+  outage-guard state and unmatched feedback.
+- **New keys**: `[server] cors_allowed_origins`; `[database]
+  query_timeout_seconds`; `[validator] validation_connect_timeout_s`,
+  `failed_backoff_max_hours`, `validation_tls_insecure_skip_verify`; `[fetcher]
+  max_response_bytes`.
+
+### Fixed
+
+- A pool smaller than `candidate_pool_size` keeps a proportional, non-zero
+  exploration share instead of collapsing it to zero.
+- A pool sync never clears an unexpired lease, so a never-scored proxy's first
+  report is scored instead of counted as unmatched.
+- Feedback for an unknown proxy or a wrong source increments
+  `smartproxy_feedback_unmatched_total` for scored and unscored statuses.
+- The outage guard rolls back every stat the triggering window mutated in every
+  source, including `dead` fan-out, restores premium demotions from that
+  window, and never mutates a source whose own guard is active.
+- Failed proxies are re-validated on an exponential backoff that does not
+  advance while the validation targets are unhealthy; reappearing in a fetched
+  list raises priority without resetting the failure streak.
+- Shutdown drains HTTP first, then stops the scheduler, writes exactly one
+  backup and flushes the feedback buffer. `stop` no longer triggers a second
+  backup.
+- Backups are point-in-time across all sources, compact, written every five
+  minutes, and readable by v3.3.8 in both directions.
+- CORS headers are sent only on `/api/*` for configured origins; browser
+  requests carrying `Origin` or `Sec-Fetch-Site: cross-site` are refused on
+  internal routes and `POST /feedback`.
+
+### Changed
+
+- Default validation target is `https://httpbin.org/get` and `anonymity_level`
+  is left empty.
+- `validation_workers` defaults to 200 and
+  `validation_supplement_threshold` to 500; example values now equal the code
+  defaults.
+- The schema is rebuilt from `config/database_setup.sql` and gains
+  `consecutive_failures`, `next_validate_after` and `last_seen_at`.
+- `[server] production_threads` is accepted with a deprecation warning and
+  ignored; `[source_pool] weighted_selection_enabled` is deprecated in favour
+  of `selection_strategy`.
+
 ## 3.3.8 — 2026-10-22 — PR #35: Reload command in start_proxy.sh and documentation synchronization
 
 This change closes [Issue #34](https://github.com/fangwangme/SmartProxy/issues/34).
