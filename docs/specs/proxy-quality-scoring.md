@@ -600,7 +600,7 @@ there is no window in which a pool is empty. A fetch job whose URL, interval
 and default protocol did not change keeps its schedule and failure count, so a
 reload re-fetches only new or changed sources - v3.3.8 re-fetched every source
 with no backoff record on every reload.
-`smartproxy reload` (also `./scripts/start_proxy.sh reload`) is the management
+`smartproxy reload` is the management
 CLI trigger for this endpoint; it exits non-zero when the reload fails or the
 service does not answer.
 

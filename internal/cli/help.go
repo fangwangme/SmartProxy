@@ -9,11 +9,11 @@ func printHelp(writer io.Writer) {
 	fmt.Fprint(writer, `SmartProxy - single-binary proxy pool service
 
 Usage:
-  smartproxy [serve] [--config PATH] [--debug] [--no-restore]
+  smartproxy serve [--config PATH] [--debug] [--no-restore]
   smartproxy start|stop|restart|status|logs|backup|reload|doctor|version|help
 
 Commands:
-  serve     Run in the foreground (default when no command is given)
+  serve     Run in the foreground
   start     Detach, write the PID file, wait for /live
   stop      SIGTERM, wait for shutdown_deadline_seconds + 2, then SIGKILL
   restart   stop, then start

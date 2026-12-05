@@ -9,13 +9,13 @@ difference from it.
 
 ## 1. Process
 
-One binary, `smartproxy`, built to `.local/bin/smartproxy`. One process serves
-HTTP and runs the background work; there are no worker processes, because
-leases and reputation live in that process's memory. The dashboard is the
-existing Bun/React build, served from `.local/dist`; `/` answers 404 until it
-exists.
+One binary, `smartproxy`, built with `go build -o smartproxy ./cmd/smartproxy`
+at the repository root. One process serves HTTP and runs the background work;
+there are no worker processes, because leases and reputation live in that
+process's memory. The dashboard is the existing Bun/React build, served from
+`.local/dist`; `/` answers 404 until it exists.
 
-The project root is the directory holding `config/` and `scripts/`. Every
+The project root is the directory holding `config/` and `go.mod`. Every
 relative path in the config, the PID file, logs, the backup, and the dashboard
 build resolve against it, never against the caller's working directory.
 
@@ -130,7 +130,7 @@ On `SIGINT` or `SIGTERM`, within `shutdown_deadline_seconds`:
 A part of the deadline is reserved for steps 3 and 4 (at least one second, at
 most eight, about 40% of the deadline). Cancellation is cooperative: a step
 checks the deadline between operations but an in-progress `fsync` or rename is
-not interrupted; the launcher's `SIGKILL` after `shutdown_deadline_seconds + 2`
+not interrupted; the `stop` command's `SIGKILL` after `shutdown_deadline_seconds + 2`
 is the hard bound. A shutdown performs exactly one backup.
 
 ## 7. PostgreSQL
@@ -197,9 +197,8 @@ At debug level it also records each handout and each feedback decision
 
 ## 11. Operation
 
-`smartproxy <command> [--config <path>] [--debug] [--no-restore]`; with no
-command it serves in the foreground. `./scripts/start_proxy.sh <command>`
-forwards to the binary from any working directory.
+`./smartproxy <command> [--config <path>] [--debug] [--no-restore]`; with no
+command it prints help. `serve` runs in the foreground, and `start` detaches.
 
 | Command | Behaviour |
 | --- | --- |
@@ -214,8 +213,8 @@ forwards to the binary from any working directory.
 | `version`, `help` | |
 
 Every command exits `0` on success and non-zero on any failure, timeout, or
-unexpected reply. Optional systemd user-unit and launchd templates restart the
-service on failure; the built-in `start`/`stop` remain the default path.
+unexpected reply. The built-in `start`/`stop` are the only lifecycle manager;
+the repository ships no systemd unit or launchd plist.
 
 The schema is created by running `config/database_setup.sql` on an empty
 database, documented in `help` and the README. The file is idempotent and
@@ -241,7 +240,7 @@ the feedback status protocol; the two-speed scoring formulas and defaults; the
 candidate pool, its strategies, the premium contract, and the outage guard's
 thresholds; the INI format and every existing key; the `scoring_version = 2`
 backup format, readable in both directions; the Prometheus metric names and
-labels that exist in v3.3.8; the launcher's command names.
+labels that exist in v3.3.8; the CLI's command names.
 
 **Intentionally changed:**
 
@@ -259,7 +258,7 @@ labels that exist in v3.3.8; the launcher's command names.
 | Shutdown | flush and backup while HTTP still runs; two backups on `stop` | section 6 |
 | Reload | re-fetches every source | keeps unchanged jobs' schedules |
 | Defaults | code and example disagreed on four keys | example values are the defaults; `validation_workers` 200, `validation_supplement_threshold` 500 |
-| Launcher | 434-line shell script | built-in CLI, thin shim |
+| Launcher | 434-line shell script | built-in CLI |
 
 **New keys:** `[server] cors_allowed_origins`; `[database]
 query_timeout_seconds`; `[validator] validation_connect_timeout_s`,

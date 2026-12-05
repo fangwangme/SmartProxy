@@ -48,10 +48,12 @@ compatibility matrix are in
 
 ## Quick start
 
-Requirements: Go 1.26+, PostgreSQL, and Bun for the dashboard.
+Requirements: Go 1.26+, PostgreSQL, and Bun for the dashboard. The project is
+distributed as source only: clone it, build it, and run the binary from the
+checkout. There is no release binary, installer, systemd unit, or launchd plist.
 
 ```bash
-make build                                         # .local/bin/smartproxy
+go build -o smartproxy ./cmd/smartproxy
 
 cp config/config.example.ini config/config.ini     # then set [database], port, allowed_ips
 
@@ -61,12 +63,13 @@ sudo -u postgres createdb -O <user> <db>           # on macOS: createdb -O <user
 psql -h localhost -U <user> -d <db> -f config/database_setup.sql
 
 (cd dashboard && bun install && bun run build)     # dashboard served at /
-./scripts/start_proxy.sh start
+./smartproxy serve                                 # foreground; or `./smartproxy start` to detach
 ```
 
 The service listens on port 6942 by default. The dashboard is at
-`http://localhost:6942/` once it has been built. `./scripts/start_proxy.sh help`
-prints every command.
+`http://localhost:6942/` once it has been built. `./smartproxy help` prints
+every command. The binary locates the checkout from its own path or the
+working directory; set `SMARTPROXY_ROOT` if you move it outside the checkout.
 
 **Database schema.** `config/database_setup.sql` is the only schema definition.
 It is idempotent and incremental: run it on an empty database to create the
@@ -186,31 +189,30 @@ and, unlike `/get-proxy`, filters by design.
 ### CLI
 
 ```bash
-./scripts/start_proxy.sh start      # background; logs to .local/logs/
-./scripts/start_proxy.sh stop       # SIGTERM; the service writes exactly one final backup
-./scripts/start_proxy.sh restart
-./scripts/start_proxy.sh status
-./scripts/start_proxy.sh logs       # -n N lines, -f follows the midnight rollover
-./scripts/start_proxy.sh backup     # write the score backup now
-./scripts/start_proxy.sh reload     # hot reload config and proxy sources
-./scripts/start_proxy.sh doctor     # config, database/schema, dashboard, backup, port
-./scripts/start_proxy.sh version
-./scripts/start_proxy.sh help
+./smartproxy serve                   # foreground
+./smartproxy start                   # background; logs to .local/logs/
+./smartproxy stop                    # SIGTERM; the service writes exactly one final backup
+./smartproxy restart
+./smartproxy status
+./smartproxy logs                    # -n N lines, -f follows the midnight rollover
+./smartproxy backup                  # write the score backup now
+./smartproxy reload                  # hot reload config and proxy sources
+./smartproxy doctor                  # config, database/schema, dashboard, backup, port
+./smartproxy version
+./smartproxy help
 ```
 
-The shim forwards to `.local/bin/smartproxy` from any working directory; the
-binary itself is `smartproxy <command> [--config PATH] [--debug] [--no-restore]`.
-`start` writes `.smart_proxy.pid` and refuses to replace a live foreign PID;
+The binary is `smartproxy <command> [--config PATH] [--debug] [--no-restore]`;
+with no command it prints help. `start` writes `.smart_proxy.pid` and refuses to
+replace a live foreign PID;
 `stop` verifies the PID belongs to this binary, sends `SIGTERM`, waits
 `shutdown_deadline_seconds + 2`, re-verifies, then `SIGKILL`s.
 
 `start --debug` enables debug logging. `start --no-restore` skips the score
 restore and writes to a separate `.no-restore` backup file, for experiments
 only. The service is one process: leases and scores are in-process state, so do
-not run several copies. Optional `deploy/systemd/smartproxy.service` and
-`deploy/launchd/com.smartproxy.service.plist` templates restart the service on
-failure for hosts that prefer a supervisor; the built-in `start`/`stop` remain
-the default.
+not run several copies. The built-in `start`/`stop` are the lifecycle manager;
+the repository ships no systemd unit or launchd plist.
 
 ### Internal endpoints
 
@@ -227,7 +229,7 @@ reverse proxy. Browsers are refused too: any request carrying `Origin` or
 | `GET /ready` | `200` when the database, scheduler, latest validation batch, feedback flush and usable pool are all healthy, otherwise `503`. |
 | `GET /health` | `/ready` plus pool counts and `version`; `200` healthy or `503` degraded. |
 | `GET /metrics` | Prometheus text. See below. |
-| `POST /reload-sources` | Re-reads `config.ini` and applies it atomically. Unchanged fetch jobs keep their schedules; new or changed sources re-fetch at once. Triggerable via `./scripts/start_proxy.sh reload`. |
+| `POST /reload-sources` | Re-reads `config.ini` and applies it atomically. Unchanged fetch jobs keep their schedules; new or changed sources re-fetch at once. Triggerable via `./smartproxy reload`. |
 | `POST /backup-stats` | Writes the score backup now. |
 
 `GET /api/status` is the read-only operational view: `version`, active,
@@ -355,7 +357,7 @@ accepted; IPv6 addresses are stored bracketed.
 ## Development
 
 ```bash
-make test                          # go test -race -count=1 ./...
+go test -race -count=1 ./...
 cd dashboard && bun run test && bun run typecheck && bun run lint && bun run build
 ```
 
@@ -364,7 +366,7 @@ Integration tests need the throwaway PostgreSQL cluster described in AGENTS.md
 
 ```bash
 SMARTPROXY_TEST_DSN="host=$PWD/.local/pg/run port=55432 user=smartproxy_test dbname=smartproxy_test" \
-  make test-integration
+  go test -race -count=1 -tags=integration ./...
 ```
 
 Branching, worktrees and test conventions are in [AGENTS.md](AGENTS.md).

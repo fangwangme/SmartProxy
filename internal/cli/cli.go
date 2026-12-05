@@ -70,7 +70,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 func parseArgs(args []string, root string) (options, error) {
-	opts := options{command: "serve", tailLines: 20, config: filepath.Join(root, "config", "config.ini")}
+	opts := options{command: "help", tailLines: 20, config: filepath.Join(root, "config", "config.ini")}
 	commandSet := false
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
@@ -123,16 +123,38 @@ func projectRoot() string {
 			return abs
 		}
 	}
-	executable, err := os.Executable()
-	if err == nil {
+	if executable, err := os.Executable(); err == nil {
 		executable, _ = filepath.EvalSymlinks(executable)
-		dir := filepath.Dir(executable)
-		if filepath.Base(dir) == "bin" && filepath.Base(filepath.Dir(dir)) == ".local" {
-			return filepath.Dir(filepath.Dir(dir))
+		if root, ok := findRoot(filepath.Dir(executable)); ok {
+			return root
 		}
 	}
-	cwd, _ := os.Getwd()
-	return cwd
+	if cwd, err := os.Getwd(); err == nil {
+		if root, ok := findRoot(cwd); ok {
+			return root
+		}
+		return cwd
+	}
+	return "."
+}
+
+// findRoot walks up from dir until it finds the checkout root. The binary can
+// live at the repository root, under .local/bin, or in the caller's PATH, so
+// neither the executable's directory nor the working directory alone is
+// enough.
+func findRoot(dir string) (string, bool) {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			if info, err := os.Stat(filepath.Join(dir, "config")); err == nil && info.IsDir() {
+				return dir, true
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
 }
 
 func loadConfig(opts options, root string) (*config.Config, error) {

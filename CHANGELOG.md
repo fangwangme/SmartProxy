@@ -10,12 +10,13 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 
 ### Added
 
-- **Single Go binary**: `make build` writes `.local/bin/smartproxy`; the React
-  dashboard, the INI format, the HTTP API, the feedback protocol and the
-  `scoring_version = 2` backup format are unchanged.
+- **Single Go binary**: `go build -o smartproxy ./cmd/smartproxy` writes
+  `./smartproxy`; the React dashboard, the INI format, the HTTP API, the
+  feedback protocol and the `scoring_version = 2` backup format are unchanged.
 - **Built-in CLI**: `serve`, `start`, `stop`, `restart`, `status`, `logs`,
-  `backup`, `reload`, `doctor`, `version` and `help`; `scripts/start_proxy.sh`
-  is a thin shim that works from any directory.
+  `backup`, `reload`, `doctor`, `version` and `help`. The shell launcher, the
+  Makefile, and the systemd/launchd templates are removed; one binary run from
+  the checkout is the whole interface.
 - **`handout_id`**: every handout carries an id; a repeated report is answered
   as a duplicate, an id naming another source or proxy is refused with `400`,
   and an unknown id is scored as unmatched.
@@ -68,7 +69,7 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   pending scheduler follow-up honours `SetNext` backoff.
 - Shutdown drains a pending feedback snapshot and any records added while it
   was being retried. The INI parser accepts indented comments and whitespace,
-  and the systemd/launchd templates send stderr to `smartproxy.stderr.log`.
+  and the built-in `start` sends child stderr to `smartproxy.stderr.log`.
 
 ### Changed
 

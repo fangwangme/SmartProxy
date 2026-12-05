@@ -1,8 +1,9 @@
 ## Development Environment
 
 - Go: **1.26+** (the module declares it; `go.mod` is the source of truth).
-  Build with `make build`, which writes `.local/bin/smartproxy` and stamps the
-  version from `internal/version`.
+  Build with `go build -o smartproxy ./cmd/smartproxy` at the repository root.
+  The project is distributed as source only; there is no release binary or
+  installer.
 - Node.js: `cd dashboard && bun install`, then `bun run build` — the server
   serves the dashboard from `.local/dist` (git-ignored, per checkout), and `/`
   answers 404 until that build exists.
@@ -13,19 +14,25 @@
   schema; only a release the CHANGELOG marks as destructive needs a drop and
   recreate. Scores live in the JSON backup, not in PostgreSQL.
 
-Run the binary through `./scripts/start_proxy.sh <command>` (a thin shim that
-resolves the project root and execs `.local/bin/smartproxy`), or directly:
-`.local/bin/smartproxy serve --config config/config.ini`.
+Run `./smartproxy <command>` from the repository root; the binary walks up from
+its own path or the working directory to find `go.mod` and `config/`. Set
+`SMARTPROXY_ROOT` if you move it outside the checkout. There is no shell shim,
+Makefile, systemd unit, or launchd plist.
 
 ## Testing
 
 ```bash
-make test
+go test -race -count=1 ./...
 ```
 
-That is `go test -race -count=1 ./...`. Tests that need PostgreSQL use the
-`integration` build tag and `SMARTPROXY_TEST_DSN`; `make test-integration`
-runs them. Configuration tests load real `.ini` files written to a temp
+Tests that need PostgreSQL use the `integration` build tag and
+`SMARTPROXY_TEST_DSN`:
+
+```bash
+SMARTPROXY_TEST_DSN="..." go test -race -count=1 -tags=integration ./...
+```
+
+Configuration tests load real `.ini` files written to a temp
 directory; do not build a config by hand, or a key that is not actually parsed
 silently falls back to its default.
 
@@ -69,7 +76,7 @@ being a file (a worktree) rather than a directory.
   with `[server] port = 6999`, the `[database]` section pointing at the socket
   above, `[logging] log_dir = ./.local/logs` and `[backup] stats_backup_path =
   ./.local/data/proxy_stats_backup.json`. Start with
-  `.local/bin/smartproxy serve --config .local/config.test.ini`.
+  `./smartproxy serve --config .local/config.test.ini`.
 - **Guard.** At startup the test version resolves the main checkout's
   `config/config.ini` and exits with an error when its own database target
   (host, port, database name) matches it. It never falls back to that file.
@@ -88,8 +95,9 @@ that has shipped so far came in through a pull request.
 - Work in a git worktree under `.worktrees/<branch-name>`, not by switching
   branches in the main checkout. Each worktree needs its own
   `dashboard/node_modules` (`bun install`), its own dashboard build
-  (`bun run build`) and its own `.local/bin/smartproxy` (`make build`) — see
-  the Development Environment section above.
+  (`bun run build`) and its own `./smartproxy`
+  (`go build -o smartproxy ./cmd/smartproxy`) — see the Development Environment
+  section above.
 - Open a pull request against `main` with `Closes #<issue>` in the body, and
   record the verification you actually ran.
 - Merging, tagging, and releasing are manual gates. Do not merge your own PR,

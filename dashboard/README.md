@@ -13,8 +13,8 @@ bun run dev        # http://localhost:5173, proxying /api to 127.0.0.1:6942
 ```
 
 The dev server proxies `/api` to the Go service, so build and start it
-(`make build && ./.local/bin/smartproxy serve --config config/config.ini` at the
-repository root) alongside it.
+(`go build -o smartproxy ./cmd/smartproxy && ./smartproxy serve --config
+config/config.ini` at the repository root) alongside it.
 
 ```bash
 bun run typecheck  # tsc --noEmit against both tsconfigs
