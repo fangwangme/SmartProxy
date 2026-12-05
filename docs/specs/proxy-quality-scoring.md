@@ -537,11 +537,17 @@ most a few minutes of learning. The format stays readable by v3.3.8 and v3.3.8
 backups stay readable here: a backup written by either restores in the other
 with the same estimator state.
 
-The database schema is `database_setup.sql` and nothing else. A schema change
-is applied by re-running it, which drops and recreates every table: proxies
-are re-fetched within one source-refresh cycle, minute statistics start over,
-and reputation survives in the JSON snapshot. There is no migration path, no
-migration table, and no automatic schema change at startup.
+The database schema is `database_setup.sql` and nothing else. It is
+idempotent: running it on an empty database creates every table, and running
+it on an existing database applies the current release's added columns and
+indexes in place, preserving rows. There is no migration framework, no
+migration table and no migration history; the binary never changes the schema
+at startup.
+
+A change that cannot be applied in place is destructive. The CHANGELOG marks
+such a release, and upgrading it means dropping the database or its tables and
+running `database_setup.sql` again: stored proxies and minute statistics start
+over, and reputation survives in the JSON snapshot.
 
 Proxy reputation is not mirrored into PostgreSQL. If a JSON snapshot is absent
 or intentionally skipped, each proxy starts from the fixed prior and relearns

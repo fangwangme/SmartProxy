@@ -69,11 +69,13 @@ The service listens on port 6942 by default. The dashboard is at
 prints every command.
 
 **Database schema.** `config/database_setup.sql` is the only schema definition.
-It drops and recreates every table, so an upgrade means running it again. There
-is no migration table and the binary never changes the schema. Re-running it
-discards stored proxies and the per-minute statistics; proxies are refetched
-within one source interval, and scores survive because they live in the JSON
-backup, not in the database.
+It is idempotent and incremental: run it on an empty database to create the
+schema, or on an existing database to apply the current release's added columns
+and indexes in place, keeping the data. There is no migration table and the
+binary never changes the schema. Only a release whose CHANGELOG marks the
+change as destructive requires dropping the database (or `dropdb`/`createdb`)
+and running the file again; then stored proxies and minute statistics start
+over, while scores survive in the JSON backup.
 
 **Test environment.** A run from a git worktree is the test version: its
 version string ends in ` (test)`, it refuses to start against the production

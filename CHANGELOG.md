@@ -63,8 +63,10 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - `validation_workers` defaults to 200 and
   `validation_supplement_threshold` to 500; example values now equal the code
   defaults.
-- The schema is rebuilt from `config/database_setup.sql` and gains
-  `consecutive_failures`, `next_validate_after` and `last_seen_at`.
+- `config/database_setup.sql` is now idempotent and incremental: it gains
+  `consecutive_failures`, `next_validate_after` and `last_seen_at` plus queue
+  indexes, and applies them to an existing v3.3.8 database in place without
+  losing rows.
 - `[server] production_threads` is accepted with a deprecation warning and
   ignored; `[source_pool] weighted_selection_enabled` is deprecated in favour
   of `selection_strategy`.

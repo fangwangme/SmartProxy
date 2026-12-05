@@ -7,9 +7,11 @@
   serves the dashboard from `.local/dist` (git-ignored, per checkout), and `/`
   answers 404 until that build exists.
 - PostgreSQL: the service needs a database created from
-  `config/database_setup.sql`. The schema file drops and recreates every table;
-  there is no migration path and the binary never changes the schema. Scores
-  live in the JSON backup, not in PostgreSQL.
+  `config/database_setup.sql`. The file is idempotent and incremental: on an
+  existing database it applies added columns and indexes in place and keeps the
+  data. There is no migration framework and the binary never changes the
+  schema; only a release the CHANGELOG marks as destructive needs a drop and
+  recreate. Scores live in the JSON backup, not in PostgreSQL.
 
 Run the binary through `./scripts/start_proxy.sh <command>` (a thin shim that
 resolves the project root and execs `.local/bin/smartproxy`), or directly:

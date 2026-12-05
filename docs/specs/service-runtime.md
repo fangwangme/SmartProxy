@@ -218,8 +218,11 @@ unexpected reply. Optional systemd user-unit and launchd templates restart the
 service on failure; the built-in `start`/`stop` remain the default path.
 
 The schema is created by running `config/database_setup.sql` on an empty
-database, documented in `help` and the README; the binary never changes the
-schema.
+database, documented in `help` and the README. The file is idempotent and
+incremental: on an existing database the same command applies added columns
+and indexes in place, keeping the data. Only a change the CHANGELOG marks as
+destructive requires dropping the database or its tables first. The binary
+never changes the schema.
 
 ## 12. Test environment
 
@@ -266,6 +269,7 @@ deprecation warning and ignored. `[fetcher] curl_retries` and
 `curl_retry_delay_s` keep their names and govern the Go fetcher's retries.
 
 **Schema:** `proxies` gains `consecutive_failures`, `next_validate_after` and
-`last_seen_at`, and indexes for the validation queues. Existing databases are
-rebuilt from `database_setup.sql` (scoring spec section 6); v3.3.8 runs
-unchanged against the new schema, which keeps a rollback possible.
+`last_seen_at`, and indexes for the validation queues. These are additive:
+running `database_setup.sql` once on an existing v3.3.8 database applies them
+in place and keeps every row (scoring spec section 6). v3.3.8 runs unchanged
+against the new schema, which keeps a rollback possible.
