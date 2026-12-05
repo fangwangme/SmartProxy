@@ -291,11 +291,15 @@ type RunOptions struct {
 // Run serves until the context is cancelled, then drains HTTP, stops the
 // scheduler, writes persistence and closes the database.
 func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
-	app, err := New(ctx, opts.Root, opts.ConfigPath, opts.RestoreMode, logger)
+	// Scheduled work keeps its own lifetime: a shutdown signal drains HTTP
+	// first and stops the scheduler only when the drain deadline arrives.
+	serviceCtx, serviceCancel := context.WithCancel(context.Background())
+	defer serviceCancel()
+	app, err := New(serviceCtx, opts.Root, opts.ConfigPath, opts.RestoreMode, logger)
 	if err != nil {
 		return err
 	}
-	if err := app.Start(ctx); err != nil {
+	if err := app.Start(serviceCtx); err != nil {
 		app.Close()
 		return err
 	}
@@ -306,15 +310,20 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 		serveErr <- server.ListenAndServe(cfg.Server.Port, cfg.Server.ConnectionLimit)
 	}()
 
+	var serveFailure error
 	select {
 	case <-ctx.Done():
+		logger.Info("shutdown signal received")
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			app.Close()
-			return err
+			logger.Error("http server stopped", "error", err)
+			serveFailure = err
 		}
 	}
 
+	// The signal context is already cancelled; draining and persistence need
+	// their own deadline budget.
+	shutdownCtx := context.Background()
 	shutdownStarted := time.Now()
 	deadline := shutdownStarted.Add(cfg.Server.ShutdownDeadline)
 	reserve := 0.4 * cfg.Server.ShutdownDeadline.Seconds()
@@ -325,7 +334,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 		reserve = 8
 	}
 	drainDeadline := deadline.Add(-time.Duration(reserve * float64(time.Second)))
-	drainCtx, drainCancel := context.WithDeadline(ctx, drainDeadline)
+	drainCtx, drainCancel := context.WithDeadline(shutdownCtx, drainDeadline)
 	logger.Info("shutdown: draining http", "deadline_s", cfg.Server.ShutdownDeadline.Seconds())
 	if err := server.Shutdown(drainCtx); err != nil {
 		logger.Warn("http drain deadline reached; closing remaining connections", "error", err)
@@ -333,12 +342,12 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 	}
 	server.WaitInflight(drainCtx)
 	drainCancel()
-	app.StopScheduler(ctx, drainDeadline)
+	app.StopScheduler(shutdownCtx, drainDeadline)
 	logger.Info("shutdown: writing persistence")
-	app.ShutdownPersistence(ctx, deadline)
+	app.ShutdownPersistence(shutdownCtx, deadline)
 	app.Close()
 	logger.Info("shutdown complete", "duration_s", time.Since(shutdownStarted).Seconds())
-	return nil
+	return serveFailure
 }
 
 func (a *App) logDrift(drift config.Drift) {
