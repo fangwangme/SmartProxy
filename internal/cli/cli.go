@@ -19,6 +19,7 @@ type options struct {
 	debug     bool
 	noRestore bool
 	tailLines int
+	tailSet   bool
 	follow    bool
 }
 
@@ -99,6 +100,7 @@ func parseArgs(args []string, root string) (options, error) {
 				return opts, errors.New("-n must be a non-negative integer")
 			}
 			opts.tailLines = value
+			opts.tailSet = true
 		case arg == "-h" || arg == "--help":
 			opts.command = "help"
 		case strings.HasPrefix(arg, "-"):

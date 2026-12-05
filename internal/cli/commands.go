@@ -45,7 +45,7 @@ func logs(root string, opts options, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	if !opts.follow {
+	if !logsFollow(opts) {
 		return 0
 	}
 	offset, _ := file.Seek(0, io.SeekEnd)
@@ -243,4 +243,10 @@ func detailCount(value any) int {
 	default:
 		return 0
 	}
+}
+
+func logsFollow(opts options) bool {
+	// The v3.3.8 launcher followed the log by default. Keep that for a bare
+	// `logs`; an explicit -n asks for a bounded tail instead.
+	return opts.follow || !opts.tailSet
 }

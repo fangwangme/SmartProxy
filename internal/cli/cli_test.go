@@ -62,3 +62,27 @@ func TestDetailCountHandlesArrayAndObjectDetails(t *testing.T) {
 		t.Fatalf("numeric count = %d", got)
 	}
 }
+
+func TestLogsDefaultsToFollowUnlessALineCountIsGiven(t *testing.T) {
+	opts, err := parseArgs([]string{"logs"}, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !logsFollow(opts) {
+		t.Fatal("bare logs should follow, as the v3.3.8 launcher did")
+	}
+	opts, err = parseArgs([]string{"logs", "-n", "5"}, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logsFollow(opts) {
+		t.Fatal("logs -n should print a bounded tail and exit")
+	}
+	opts, err = parseArgs([]string{"logs", "-n", "5", "-f"}, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !logsFollow(opts) {
+		t.Fatal("logs -n -f should follow")
+	}
+}

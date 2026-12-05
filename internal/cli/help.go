@@ -18,7 +18,7 @@ Commands:
   stop      SIGTERM, wait for shutdown_deadline_seconds + 2, then SIGKILL
   restart   stop, then start
   status    PID, uptime, URL, log paths and /health summary
-  logs      Tail the current log file; -n N lines, -f follows the rollover
+  logs      Tail the log; bare follows, -n N prints recent lines, -f follows
   backup    Trigger /backup-stats and print the summary
   reload    Trigger /reload-sources and print the summary
   doctor    Config, database/schema, dashboard build, backup and port checks

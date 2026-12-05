@@ -194,7 +194,7 @@ and, unlike `/get-proxy`, filters by design.
 ./smartproxy stop                    # SIGTERM; the service writes exactly one final backup
 ./smartproxy restart
 ./smartproxy status
-./smartproxy logs                    # -n N lines, -f follows the midnight rollover
+./smartproxy logs                    # bare follows; -n N prints recent lines
 ./smartproxy backup                  # write the score backup now
 ./smartproxy reload                  # hot reload config and proxy sources
 ./smartproxy doctor                  # config, database/schema, dashboard, backup, port

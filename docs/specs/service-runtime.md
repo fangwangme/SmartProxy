@@ -211,7 +211,7 @@ command it prints help. `serve` runs in the foreground, and `start` detaches.
 | `stop` | verify the PID belongs to this binary, `SIGTERM`, wait `shutdown_deadline_seconds + 2`, re-verify, then `SIGKILL`; no separate backup request |
 | `restart` | `stop`, aborting with its exit code if it fails, then `start` |
 | `status` | PID, uptime, URL, log and stderr paths, `/health` summary |
-| `logs [-n N] [-f]` | tail the current log file, following the midnight rollover |
+| `logs [-n N] [-f]` | tail the current log file; a bare `logs` follows, `-n N` prints recent lines and exits, `-f` follows |
 | `backup`, `reload` | call the endpoint, parse the JSON reply, print the summary |
 | `doctor` | config syntax and drift, database reachability and schema, dashboard build, backup age and readability, port |
 | `version`, `help` | |

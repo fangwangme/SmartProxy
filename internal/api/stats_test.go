@@ -106,3 +106,11 @@ func TestStatsRejectUnknownIntervals(t *testing.T) {
 		}
 	}
 }
+
+func TestStatsAcceptUnpaddedDates(t *testing.T) {
+	server, _ := testServer(t)
+	response := request(server, http.MethodGet, "/api/stats/timeseries?source=default&date=2026-8-31&interval=60", "127.0.0.1:1", "", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("unpadded date = %d: %s", response.Code, response.Body.String())
+	}
+}

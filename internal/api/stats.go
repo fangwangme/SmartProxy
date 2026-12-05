@@ -32,7 +32,9 @@ type overviewSource struct {
 }
 
 func parseDate(raw string) (time.Time, time.Time, bool) {
-	start, err := time.ParseInLocation("2006-01-02", raw, time.Local)
+	// The v3.3.8 endpoint used datetime.strptime, which accepts unpadded
+	// month and day fields as well as the ISO form the dashboard sends.
+	start, err := time.ParseInLocation("2006-1-2", raw, time.Local)
 	if err != nil {
 		return time.Time{}, time.Time{}, false
 	}
