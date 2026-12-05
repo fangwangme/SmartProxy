@@ -59,6 +59,47 @@ never used by configparser, so the patch leaves `manager.config` empty and every
 setting silently falls back to its hardcoded default — the test then passes
 without ever exercising the configured value.
 
+## Test Environment
+
+A run from a worktree is the test version (`docs/specs/service-runtime.md`
+section 12). It never connects to the production database and never uses the
+main checkout's `.local/` data; it is told apart by its project root's `.git`
+being a file (a worktree) rather than a directory.
+
+- **Marker.** The test version prints its version with a ` (test)` suffix in
+  `version`, `/health`, `/api/status` and the dashboard footer. The version
+  source is unchanged.
+- **Port.** Serve on `6999`. Never bind `6942`: the production service owns it.
+- **PostgreSQL.** A throwaway cluster inside the worktree, listening only on a
+  Unix socket, so it cannot collide with any other instance:
+
+  ```bash
+  W="$(pwd)"   # the worktree root
+  mkdir -p "$W/.local/pg/run"
+  initdb -D "$W/.local/pg/data" -U smartproxy_test --auth=trust
+  pg_ctl -D "$W/.local/pg/data" -l "$W/.local/pg/postgres.log" \
+    -o "-k $W/.local/pg/run -p 55432 -c listen_addresses=''" start
+  createdb -h "$W/.local/pg/run" -p 55432 -U smartproxy_test smartproxy_test
+  psql -h "$W/.local/pg/run" -p 55432 -U smartproxy_test -d smartproxy_test \
+    -f config/database_setup.sql
+  ```
+
+  Stop it with `pg_ctl -D "$W/.local/pg/data" stop`. Re-running
+  `database_setup.sql` resets it. Integration tests read the connection from
+  `SMARTPROXY_TEST_DSN`, e.g.
+  `host=$W/.local/pg/run port=55432 user=smartproxy_test dbname=smartproxy_test`.
+- **Config.** `.local/config.test.ini`, copied from `config/config.example.ini`
+  with `[server] port = 6999`, the `[database]` section pointing at the socket
+  above, `[logging] log_dir = ./.local/logs` and `[backup] stats_backup_path =
+  ./.local/data/proxy_stats_backup.json`. Start with
+  `.local/bin/smartproxy serve --config .local/config.test.ini`.
+- **Guard.** At startup the test version resolves the main checkout's
+  `config/config.ini` and exits with an error when its own database target
+  (host, port, database name) matches it. It never falls back to that file.
+- **Data.** Fixtures use synthetic TEST-NET addresses (`192.0.2.0/24`,
+  `198.51.100.0/24`, `203.0.113.0/24`). Realistic data comes only from a
+  sanitized export the owner places in `.local/data/` by hand.
+
 ## Workflow
 
 Development happens on feature branches, never directly on `main`. Every change
