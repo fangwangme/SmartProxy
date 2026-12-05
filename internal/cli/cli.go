@@ -21,6 +21,7 @@ type options struct {
 	tailLines int
 	tailSet   bool
 	follow    bool
+	readyFD   int
 }
 
 // Run parses arguments and executes one command, returning the process exit
@@ -88,6 +89,22 @@ func parseArgs(args []string, root string) (options, error) {
 			opts.debug = true
 		case arg == "--no-restore":
 			opts.noRestore = true
+		case arg == "--ready-fd":
+			if index+1 >= len(args) {
+				return opts, errors.New("--ready-fd requires a descriptor")
+			}
+			index++
+			value, err := strconv.Atoi(args[index])
+			if err != nil || value < 3 {
+				return opts, errors.New("--ready-fd must be a descriptor of at least 3")
+			}
+			opts.readyFD = value
+		case strings.HasPrefix(arg, "--ready-fd="):
+			value, err := strconv.Atoi(strings.TrimPrefix(arg, "--ready-fd="))
+			if err != nil || value < 3 {
+				return opts, errors.New("--ready-fd must be a descriptor of at least 3")
+			}
+			opts.readyFD = value
 		case arg == "-f" || arg == "--follow":
 			opts.follow = true
 		case arg == "-n" || arg == "--lines":

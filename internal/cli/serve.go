@@ -37,10 +37,21 @@ func serve(root string, opts options, restoreMode string, stderr io.Writer) int 
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	var onReady func()
+	if opts.readyFD > 0 {
+		ready := os.NewFile(uintptr(opts.readyFD), "smartproxy-ready")
+		if ready != nil {
+			onReady = func() {
+				_, _ = ready.Write([]byte{1})
+				_ = ready.Close()
+			}
+		}
+	}
 	err = app.Run(ctx, app.RunOptions{
 		Root:        root,
 		ConfigPath:  opts.config,
 		RestoreMode: restoreMode,
+		OnReady:     onReady,
 	}, logger)
 	if err != nil {
 		logger.Error("service stopped", "error", err)

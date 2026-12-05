@@ -32,6 +32,26 @@ func TestServeIsExplicit(t *testing.T) {
 	}
 }
 
+func TestServeAcceptsTheInternalReadyDescriptor(t *testing.T) {
+	opts, err := parseArgs([]string{"serve", "--ready-fd=3"}, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.readyFD != 3 {
+		t.Fatalf("readyFD = %d, want 3", opts.readyFD)
+	}
+	opts, err = parseArgs([]string{"serve", "--ready-fd", "4"}, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.readyFD != 4 {
+		t.Fatalf("readyFD = %d, want 4", opts.readyFD)
+	}
+	if _, err := parseArgs([]string{"serve", "--ready-fd", "2"}, "/root"); err == nil {
+		t.Fatal("descriptor 2 must be refused")
+	}
+}
+
 func TestFindRootWalksUpFromTheExecutable(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example\n"), 0o644); err != nil {

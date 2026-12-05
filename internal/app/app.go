@@ -305,6 +305,9 @@ type RunOptions struct {
 	Root        string
 	ConfigPath  string
 	RestoreMode string
+	// OnReady runs once the HTTP listener is bound. The detached start command
+	// uses it to signal the parent that this process owns the port.
+	OnReady func()
 }
 
 // Run serves until the context is cancelled, then drains HTTP, stops the
@@ -329,19 +332,33 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 	go func() {
 		serveErr <- server.ListenAndServe(port, connectionLimit)
 	}()
-	// Publish the HTTP handle before the signal race below. Shutdown before
-	// Serve is safe: the server latches the shutting-down flag and Serve
-	// returns without accepting.
-	<-server.Started()
-
+	// Wait for the listener before touching the signal race below. Shutdown
+	// before Serve is safe: the server latches the shutting-down flag and
+	// Serve returns without accepting. A failed bind is handled through
+	// serveErr instead of blocking on a readiness signal that cannot arrive.
 	var serveFailure error
-	select {
-	case <-ctx.Done():
-		logger.Info("shutdown signal received")
-	case err := <-serveErr:
+	noteServeError := func(err error) {
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("http server stopped", "error", err)
 			serveFailure = err
+		}
+	}
+	ready := false
+	select {
+	case <-server.Ready():
+		ready = true
+		if opts.OnReady != nil {
+			opts.OnReady()
+		}
+	case err := <-serveErr:
+		noteServeError(err)
+	}
+	if ready {
+		select {
+		case <-ctx.Done():
+			logger.Info("shutdown signal received")
+		case err := <-serveErr:
+			noteServeError(err)
 		}
 	}
 

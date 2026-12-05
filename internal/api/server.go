@@ -47,20 +47,21 @@ type Server struct {
 	staticDir string
 	httpMu    sync.Mutex
 	http      *http.Server
-	started   chan struct{}
-	startOnce sync.Once
+	ready     chan struct{}
+	readyOnce sync.Once
 	inflight  sync.WaitGroup
 }
 
 // New builds a server. staticDir is .local/dist.
 func New(service Service, staticDir string, logger *slog.Logger) *Server {
-	return &Server{service: service, logger: logger, staticDir: staticDir, started: make(chan struct{})}
+	return &Server{service: service, logger: logger, staticDir: staticDir, ready: make(chan struct{})}
 }
 
-// Started is closed once the server has published its handle, before Serve
-// begins accepting. Run waits for it so an immediate shutdown cannot miss the
-// handle and leave a listener behind.
-func (s *Server) Started() <-chan struct{} { return s.started }
+// Ready is closed once the listener is bound, before Serve begins accepting.
+// Run waits for it so an immediate shutdown cannot miss the handle and leave a
+// listener behind, and the detached start command can confirm that this
+// process, not an incumbent, owns the port.
+func (s *Server) Ready() <-chan struct{} { return s.ready }
 
 // Handler returns the complete middleware and routing stack.
 func (s *Server) Handler() http.Handler {
@@ -263,11 +264,11 @@ func (s *Server) ListenAndServe(port, connectionLimit int) error {
 	s.httpMu.Lock()
 	s.http = server
 	s.httpMu.Unlock()
-	s.startOnce.Do(func() { close(s.started) })
 	listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
 	if err != nil {
 		return err
 	}
+	s.readyOnce.Do(func() { close(s.ready) })
 	listener = netutil.LimitListener(listener, connectionLimit)
 	s.logger.Info("serving", "address", listener.Addr().String())
 	return server.Serve(listener)

@@ -74,7 +74,12 @@ const singleSourceRows = (
     bySource: { [source]: toChartPoint(point) },
   }))
 
-const mergedRows = (sources: OverviewSource[]): ChartRow[] => {
+const slotMillis = (row: ChartRow): number => {
+  const millis = Date.parse(row.ts)
+  return Number.isNaN(millis) ? 0 : millis
+}
+
+export const mergedRows = (sources: OverviewSource[]): ChartRow[] => {
   const byTime = new Map<string, ChartRow>()
   for (const item of sources) {
     for (const point of item.timeseries) {
@@ -87,7 +92,7 @@ const mergedRows = (sources: OverviewSource[]): ChartRow[] => {
       row.bySource[item.source] = toChartPoint(point)
     }
   }
-  return [...byTime.values()].sort((a, b) => a.ts.localeCompare(b.ts))
+  return [...byTime.values()].sort((a, b) => slotMillis(a) - slotMillis(b))
 }
 
 const aggregateDaily = (sources: OverviewSource[]): DailyStats => {

@@ -60,7 +60,13 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 		return 1
 	}
 	defer stderrFile.Close()
-	childArgs := []string{"serve", "--config", opts.config}
+	readyRead, readyWrite, err := os.Pipe()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer readyRead.Close()
+	childArgs := []string{"serve", "--config", opts.config, "--ready-fd", "3"}
 	if opts.debug {
 		childArgs = append(childArgs, "--debug")
 	}
@@ -71,11 +77,14 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 	command.Stdout = stderrFile
 	command.Stderr = stderrFile
 	command.Stdin = nil
+	command.ExtraFiles = []*os.File{readyWrite}
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
+		readyWrite.Close()
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	readyWrite.Close()
 	pid := command.Process.Pid
 	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -84,16 +93,28 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 		return 1
 	}
 	url := fmt.Sprintf("http://localhost:%d", cfg.Server.Port)
+	// The child writes one byte after its listener is bound. Reading that pipe
+	// proves this PID owns the port; polling /live could be answered by an
+	// incumbent instance while the new child is still shutting down.
+	ready := make(chan bool, 1)
+	go func() {
+		buffer := make([]byte, 1)
+		_, err := readyRead.Read(buffer)
+		ready <- err == nil && buffer[0] == 1
+	}()
 	live := false
-	for attempt := 0; attempt < 150; attempt++ {
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
 		if !processAlive(pid) || !ownedByBinary(pid) {
 			break
 		}
-		if healthCheck(cfg.Server.Port) {
-			live = true
+		select {
+		case live = <-ready:
+		case <-time.After(200 * time.Millisecond):
+		}
+		if live {
 			break
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
 	if !live {
 		fmt.Fprintf(stderr, "Failed to start SmartProxy. Check log: %s\n", stderrPath)

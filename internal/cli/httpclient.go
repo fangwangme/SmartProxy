@@ -39,11 +39,3 @@ func httpPostJSON(port int, path string, connectTimeout, totalTimeout time.Durat
 	}
 	return payload, nil
 }
-
-func healthCheck(port int) bool {
-	payload, err := httpGetJSON(port, "/live", 2*time.Second)
-	if err != nil {
-		return false
-	}
-	return payload["status"] == "live"
-}

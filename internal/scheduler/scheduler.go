@@ -15,9 +15,10 @@ type Task struct {
 	Interval time.Duration
 	Run      func(context.Context)
 
-	next    time.Time
-	running bool
-	pending bool
+	next             time.Time
+	running          bool
+	pending          bool
+	pendingImmediate bool
 }
 
 // Scheduler runs tasks on a one-second tick and reports pending work.
@@ -80,7 +81,8 @@ func (s *Scheduler) SetNext(name string, next time.Time) {
 }
 
 // Launch asks for one immediate run. A running invocation gets one pending
-// follow-up, never a queue of copies.
+// follow-up, never a queue of copies. Unlike a periodic follow-up, an explicit
+// launch is not held back by the task's next scheduled time.
 func (s *Scheduler) Launch(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -89,7 +91,7 @@ func (s *Scheduler) Launch(name string) {
 		return
 	}
 	if task.running {
-		task.pending = true
+		task.pendingImmediate = true
 		return
 	}
 	s.launchLocked(task)
@@ -101,7 +103,7 @@ func (s *Scheduler) Pending() map[string]bool {
 	defer s.mu.Unlock()
 	result := make(map[string]bool, len(s.tasks))
 	for name, task := range s.tasks {
-		result[name] = task.running || task.pending
+		result[name] = task.running || task.pending || task.pendingImmediate
 	}
 	return result
 }
@@ -161,10 +163,23 @@ func (s *Scheduler) launchLocked(task *Task) {
 		task.Run(ctx)
 		s.mu.Lock()
 		task.running = false
+		immediate := task.pendingImmediate
 		again := task.pending
 		task.pending = false
-		if again && !task.next.After(time.Now()) {
-			task.next = time.Now()
+		task.pendingImmediate = false
+		now := time.Now()
+		switch {
+		case immediate:
+			// An explicit request runs regardless of the next periodic slot.
+			// If a periodic slot is already due, the immediate run covers it.
+			if !task.next.After(now) {
+				task.next = now.Add(task.Interval)
+			}
+			s.launchLocked(task)
+		case again && !task.next.After(now):
+			// The owed periodic run starts now and moves the cadence forward,
+			// so the next tick does not launch the same slot a second time.
+			task.next = now.Add(task.Interval)
 			s.launchLocked(task)
 		}
 		s.mu.Unlock()
