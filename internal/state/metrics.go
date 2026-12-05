@@ -5,7 +5,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/fangwangme/SmartProxy/internal/domain"
 	"github.com/fangwangme/SmartProxy/internal/routing"
 )
 
@@ -150,37 +149,6 @@ func (s *Store) SetBackupMetrics(duration, lockHold float64) {
 // Snapshot returns the published routing snapshot.
 func (s *Store) Snapshot() *routing.Snapshot {
 	return s.snapshot.Load()
-}
-
-// PremiumList returns the served premium entries.
-func (s *Store) PremiumList() []routing.PremiumEntry {
-	snapshot := s.snapshot.Load()
-	if snapshot == nil {
-		return nil
-	}
-	return append([]routing.PremiumEntry(nil), snapshot.Premium...)
-}
-
-// StatCopy returns a copy of one stat, for tests and diagnostics.
-func (s *Store) StatCopy(source, proxy string) (domain.ProxyStat, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	stat := s.statsPool(source)[proxy]
-	if stat == nil {
-		return domain.ProxyStat{}, false
-	}
-	return stat.Clone(), true
-}
-
-// StatsCopy returns a copy of one source's stats.
-func (s *Store) StatsCopy(source string) map[string]domain.ProxyStat {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	copied := make(map[string]domain.ProxyStat, len(s.statsPool(source)))
-	for proxy, stat := range s.statsPool(source) {
-		copied[proxy] = stat.Clone()
-	}
-	return copied
 }
 
 func newFlushID() string {

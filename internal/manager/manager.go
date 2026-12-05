@@ -199,9 +199,6 @@ func (m *Manager) Version() string {
 	return version.Display(m.Config().TestVersion)
 }
 
-// Logger returns the service logger.
-func (m *Manager) Logger() *slog.Logger { return m.logger }
-
 // Handout draws one proxy for a source.
 func (m *Manager) Handout(source string) *state.Handout {
 	return m.store.Handout(source)

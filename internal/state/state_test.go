@@ -88,7 +88,7 @@ func TestLeaseOnNeverScoredProxySurvivesPoolSync(t *testing.T) {
 	if counters := store.Counters(); counters.Unmatched != 0 {
 		t.Fatalf("unmatched = %d, want 0 after the lease survived the sync", counters.Unmatched)
 	}
-	stat, ok := store.StatCopy("source1", proxy)
+	stat, ok := statOf(store, "source1", proxy)
 	if !ok || stat.SuccessCount != 1 {
 		t.Fatalf("stat = %+v, want one success", stat)
 	}
@@ -135,18 +135,33 @@ func activeSet(proxies []string) map[string]struct{} {
 	return active
 }
 
+func statOf(store *Store, source, proxy string) (domain.ProxyStat, bool) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	stat := store.statsPool(source)[proxy]
+	if stat == nil {
+		return domain.ProxyStat{}, false
+	}
+	return stat.Clone(), true
+}
+
 func statsFingerprint(store *Store, source string) map[string]domain.ProxyStat {
-	stats := store.StatsCopy(source)
-	for proxy, stat := range stats {
-		stat.Leases = nil
-		stats[proxy] = stat
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	stats := make(map[string]domain.ProxyStat, len(store.statsPool(source)))
+	for proxy, stat := range store.statsPool(source) {
+		copied := stat.Clone()
+		copied.Leases = nil
+		stats[proxy] = copied
 	}
 	return stats
 }
 
 func premiumSet(store *Store) map[string]string {
+	store.mu.Lock()
+	defer store.mu.Unlock()
 	set := map[string]string{}
-	for _, entry := range store.PremiumList() {
+	for _, entry := range store.premium {
 		set[entry.Proxy] = entry.Source
 	}
 	return set
@@ -164,7 +179,7 @@ func TestOutageRollbackCoversEverySourceAndPremium(t *testing.T) {
 		}
 	}
 	store.RefreshPools(now)
-	if len(store.PremiumList()) == 0 {
+	if len(premiumSet(store)) == 0 {
 		t.Fatal("expected the healthy window to populate the premium list")
 	}
 	beforeSource2 := statsFingerprint(store, "source2")

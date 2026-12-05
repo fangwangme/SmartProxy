@@ -203,13 +203,6 @@ func New(p Params, logger *slog.Logger) *Store {
 	return store
 }
 
-// Params returns the current policy.
-func (s *Store) Params() Params {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.p
-}
-
 func (s *Store) statsPool(source string) map[string]*domain.ProxyStat {
 	pool, ok := s.stats[source]
 	if !ok {

@@ -722,11 +722,6 @@ func retryable(err error) bool {
 	return false
 }
 
-// DatabaseTarget reports the connected settings, for doctor.
-func (d *DB) DatabaseTarget() config.Target {
-	return d.cfg.Target()
-}
-
 // CheckSchema reports whether the rebuilt-from-SQL schema is present.
 func (d *DB) CheckSchema(ctx context.Context) (bool, error) {
 	queryCtx, cancel := d.query(ctx)
