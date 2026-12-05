@@ -77,6 +77,8 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - A shutdown that races the initial listener setup no longer leaves the HTTP
   port bound after `Run` returns; `Run` waits for the server handle before it
   selects on the signal.
+- `start` no longer signals a reused PID after its health check fails; it
+  terminates the child only while the PID still belongs to this binary.
 
 ### Changed
 
@@ -89,9 +91,9 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   `consecutive_failures`, `next_validate_after` and `last_seen_at` plus queue
   indexes, and applies them to an existing v3.3.8 database in place without
   losing rows.
-- `[server] production_threads` is accepted with a deprecation warning and
-  ignored; `[source_pool] weighted_selection_enabled` is deprecated in favour
-  of `selection_strategy`.
+- `[server] production_threads` and `background_workers` are accepted with
+  deprecation warnings and ignored; `[source_pool]
+  weighted_selection_enabled` is deprecated in favour of `selection_strategy`.
 
 ## 3.3.8 — 2026-10-22 — PR #35: Reload command in start_proxy.sh and documentation synchronization
 

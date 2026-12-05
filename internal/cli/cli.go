@@ -113,6 +113,9 @@ func parseArgs(args []string, root string) (options, error) {
 			commandSet = true
 		}
 	}
+	if !filepath.IsAbs(opts.config) {
+		opts.config = filepath.Join(root, opts.config)
+	}
 	if abs, err := filepath.Abs(opts.config); err == nil {
 		opts.config = abs
 	}

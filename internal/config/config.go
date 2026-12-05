@@ -103,9 +103,7 @@ type FetcherJob struct {
 // ServerConfig is the [server] section.
 type ServerConfig struct {
 	Port                      int
-	ProductionThreads         int
 	ShutdownDeadline          time.Duration
-	BackgroundWorkers         int
 	ConnectionLimit           int
 	ReadinessMinUsablePool    int
 	ReadinessValidationMaxAge time.Duration
@@ -234,7 +232,6 @@ type BackupConfig struct {
 
 // Config is one fully validated configuration.
 type Config struct {
-	Path        string
 	Root        string
 	TestVersion bool
 	Raw         *INI
@@ -258,7 +255,7 @@ func Load(path, root string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
-	cfg := &Config{Path: path, Root: root, Raw: raw}
+	cfg := &Config{Root: root, Raw: raw}
 	cfg.TestVersion = IsTestVersion(root)
 	r := &reader{ini: raw, warnings: &cfg.Warnings}
 

@@ -8,6 +8,10 @@ import (
 	"log/slog"
 	"math"
 	"math/rand"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -30,16 +34,21 @@ type Options struct {
 	QueryTimeout    time.Duration
 }
 
-// DSN returns a libpq connection string.
+// DSN returns a URL connection string. User, password and database are
+// escaped, so a password containing spaces or URL punctuation works.
 func (o Options) DSN() string {
-	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s",
-		o.Host, o.Port, o.DBName, o.User, o.Password)
+	host := strings.Trim(o.Host, "[]")
+	return (&url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(o.User, o.Password),
+		Host:   net.JoinHostPort(host, strconv.Itoa(o.Port)),
+		Path:   o.DBName,
+	}).String()
 }
 
 // DB is the PostgreSQL access layer.
 type DB struct {
 	pool   *pgxpool.Pool
-	opts   Options
 	logger *slog.Logger
 
 	queryTimeout atomic.Int64
@@ -62,7 +71,7 @@ func Open(ctx context.Context, cfg Options, logger *slog.Logger) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db := &DB{pool: pool, opts: cfg, logger: logger}
+	db := &DB{pool: pool, logger: logger}
 	db.queryTimeout.Store(int64(cfg.QueryTimeout))
 	db.maxRetries.Store(int64(cfg.WriteMaxRetries))
 	db.retryBase.Store(int64(cfg.WriteRetryBase))

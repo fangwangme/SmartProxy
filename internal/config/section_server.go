@@ -12,11 +12,9 @@ func (c *Config) loadServer(r *reader) error {
 	}
 	c.Server.Port = port
 
-	productionThreads, err := r.intVal("server", "production_threads", DefaultProductionThreads, 1, 256)
-	if err != nil {
+	if _, err := r.intVal("server", "production_threads", DefaultProductionThreads, 1, 256); err != nil {
 		return err
 	}
-	c.Server.ProductionThreads = productionThreads
 	if _, ok := r.ini.Get("server", "production_threads"); ok {
 		r.warn("[server] production_threads is deprecated and ignored; the Go service sizes itself.")
 	}
@@ -25,11 +23,12 @@ func (c *Config) loadServer(r *reader) error {
 		return err
 	}
 	c.Server.ShutdownDeadline = time.Duration(shutdown * float64(time.Second))
-	workers, err := r.intVal("server", "background_workers", DefaultBackgroundWorkers, 1, 128)
-	if err != nil {
+	if _, err := r.intVal("server", "background_workers", DefaultBackgroundWorkers, 1, 128); err != nil {
 		return err
 	}
-	c.Server.BackgroundWorkers = workers
+	if _, ok := r.ini.Get("server", "background_workers"); ok {
+		r.warn("[server] background_workers is deprecated and ignored; the Go scheduler sizes itself.")
+	}
 	limit, err := r.intVal("server", "connection_limit", DefaultConnectionLimit, 1, 0)
 	if err != nil {
 		return err

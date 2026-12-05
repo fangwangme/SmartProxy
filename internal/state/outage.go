@@ -45,7 +45,6 @@ func (s *Store) observeOutageLocked(source, proxy string, success bool, now floa
 		}
 	}
 	ratio := float64(successes) / float64(len(window))
-	guard.completedWindows++
 	enoughProxies := distinct >= s.p.Outage.MinDistinct
 
 	if guard.active {
@@ -53,7 +52,6 @@ func (s *Store) observeOutageLocked(source, proxy string, success bool, now floa
 		if enoughProxies && guard.baseline != nil && ratio >= *guard.baseline*s.p.Outage.RecoveryRatio {
 			guard.active = false
 			guard.previousWindowHealthy = true
-			guard.lastTransition = &now
 			s.logger.Warn("source outage guard recovered",
 				"source", source, "success_ratio", ratio, "baseline", *guard.baseline, "distinct_proxies", distinct)
 		}
@@ -78,7 +76,6 @@ func (s *Store) observeOutageLocked(source, proxy string, success bool, now floa
 		s.syncPremiumAfterRollbackLocked(guard)
 		guard.active = true
 		guard.pausedUpdates += int64(len(window))
-		guard.lastTransition = &now
 		guard.journal = map[statKey]statSnapshot{}
 		guard.removedPremium = nil
 		baseline := 0.0

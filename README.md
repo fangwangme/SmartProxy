@@ -270,8 +270,9 @@ Everything is in `config/config.ini`. `config/config.example.ini` is the
 reference: every key, its default, and a comment. The keys that matter most:
 
 **`[server]`**
-- `port` (6942), `background_workers`, `connection_limit` (1000): restart-only.
-  `production_threads` is accepted with a deprecation warning and ignored.
+- `port` (6942) and `connection_limit` (1000): restart-only.
+  `production_threads` and `background_workers` are accepted with deprecation
+  warnings and ignored; the Go scheduler sizes itself.
 - `allowed_ips`: remote addresses allowed to use the API and dashboard.
   Localhost is always allowed.
 - `trust_proxy_headers` and `trusted_proxy_ips`: honour `X-Forwarded-For`

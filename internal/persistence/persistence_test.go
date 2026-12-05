@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -177,4 +178,55 @@ func sameResults(left []domain.Result, right [][3]any) bool {
 		}
 	}
 	return true
+}
+
+func TestRestoreSkipsOldAndDatelessSnapshots(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backup.json")
+	old := time.Unix(int64(fixtureNow-13*3600), 0).UTC().Format(time.RFC3339)
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"scoring_version":2,"timestamp":%q,"source_stats":{}}`, old)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, summary, err := Restore(path, testRestoreParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Status != "skipped" || summary.Message != "too old" {
+		t.Fatalf("old snapshot = %+v", summary)
+	}
+	if err := os.WriteFile(path, []byte(`{"scoring_version":2,"source_stats":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, summary, err = Restore(path, testRestoreParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Status != "skipped" || summary.Message != "no usable timestamp" {
+		t.Fatalf("dateless snapshot = %+v", summary)
+	}
+}
+
+func TestRestoreClampsFutureTimestampsAndDropsBadResults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backup.json")
+	body := fmt.Sprintf(`{"scoring_version":2,"timestamp":%q,"source_stats":{"source1":{"http://192.0.2.1:1":{"quality_slow":0.5,"quality_fast":0.5,"quality_updated_ts":%f,"success_count":1,"failure_count":0,"recent_results":[[%f,true,null],[%f,true,999999999]],"avg_latency_ms":999999999,"last_feedback_ts":%f}}}}`,
+		time.Unix(int64(fixtureNow), 0).UTC().Format(time.RFC3339), fixtureNow+1000, fixtureNow+500, fixtureNow-10, fixtureNow+1000)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stats, summary, err := Restore(path, testRestoreParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Status != "success" {
+		t.Fatalf("summary = %+v", summary)
+	}
+	stat := stats["source1"]["http://192.0.2.1:1"]
+	if stat.AvgLatencyMS != nil {
+		t.Fatalf("oversized latency survived: %v", *stat.AvgLatencyMS)
+	}
+	if len(stat.RecentResults) != 1 || stat.RecentResults[0].TS > fixtureNow {
+		t.Fatalf("results = %+v", stat.RecentResults)
+	}
+	if stat.LastFeedbackTS == nil || *stat.LastFeedbackTS > fixtureNow {
+		t.Fatalf("last feedback = %v", stat.LastFeedbackTS)
+	}
 }

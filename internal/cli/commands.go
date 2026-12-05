@@ -192,6 +192,7 @@ func doctor(root string, opts options, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "backup: OK (%s, %s old)\n", humanBytes(info.Size()), time.Since(info.ModTime()).Round(time.Minute))
 		} else {
 			fmt.Fprintln(stdout, "backup: UNREADABLE")
+			exitCode = 1
 		}
 	} else {
 		fmt.Fprintln(stdout, "backup: not present (a fresh start begins at the prior)")

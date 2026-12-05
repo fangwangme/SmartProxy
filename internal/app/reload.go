@@ -14,8 +14,7 @@ import (
 
 var restartRequired = []string{
 	"[database] connection pool",
-	"[server] port",
-	"[server] production_threads / background_workers / connection_limit",
+	"[server] port / connection_limit",
 	"[source_pool] proxy_inflight_timeout_seconds",
 	"[logging] log_dir / log_file_base_name / log_retention_days",
 }
@@ -37,8 +36,6 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 	}
 	// Restart-only settings keep the running values.
 	next.Server.Port = old.Server.Port
-	next.Server.ProductionThreads = old.Server.ProductionThreads
-	next.Server.BackgroundWorkers = old.Server.BackgroundWorkers
 	next.Server.ConnectionLimit = old.Server.ConnectionLimit
 	next.SourcePool.ProxyInflightTimeout = old.SourcePool.ProxyInflightTimeout
 	next.Logging = old.Logging

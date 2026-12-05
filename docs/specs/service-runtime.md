@@ -268,8 +268,9 @@ labels that exist in v3.3.8; the CLI's command names.
 query_timeout_seconds`; `[logging] log_retention_days`; `[validator]
 validation_connect_timeout_s`,
 `failed_backoff_max_hours`, `validation_tls_insecure_skip_verify`; `[fetcher]
-max_response_bytes`. `[server] production_threads` is accepted with a
-deprecation warning and ignored. `[fetcher] curl_retries` and
+max_response_bytes`. `[server] production_threads` and `background_workers`
+are accepted with deprecation warnings and ignored; the Go scheduler sizes
+itself. `[fetcher] curl_retries` and
 `curl_retry_delay_s` keep their names and govern the Go fetcher's retries.
 
 **Schema:** `proxies` gains `consecutive_failures`, `next_validate_after` and

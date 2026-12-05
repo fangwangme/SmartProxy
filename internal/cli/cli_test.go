@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -24,10 +26,7 @@ func TestServeIsExplicit(t *testing.T) {
 	if opts.command != "serve" {
 		t.Fatalf("command = %q, want serve", opts.command)
 	}
-	want, err := filepath.Abs("custom.ini")
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := filepath.Join("/root", "custom.ini")
 	if opts.config != want {
 		t.Fatalf("config = %q, want %q", opts.config, want)
 	}
@@ -84,5 +83,29 @@ func TestLogsDefaultsToFollowUnlessALineCountIsGiven(t *testing.T) {
 	}
 	if !logsFollow(opts) {
 		t.Fatal("logs -n -f should follow")
+	}
+}
+
+func TestStatusNotRunningIsInformational(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, "config", "config.ini")
+	if err := os.WriteFile(configPath, []byte("[server]\nport = 65534\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if code := status(root, options{config: configPath}, &out, io.Discard); code != 0 {
+		t.Fatalf("status with no process = %d, want 0: %s", code, out.String())
+	}
+	if err := os.WriteFile(filepath.Join(root, ".smart_proxy.pid"), []byte("99999999\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := status(root, options{config: configPath}, &out, io.Discard); code != 0 {
+		t.Fatalf("status with a stale PID = %d, want 0", code)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".smart_proxy.pid")); !os.IsNotExist(err) {
+		t.Fatalf("stale PID file was not removed: %v", err)
 	}
 }

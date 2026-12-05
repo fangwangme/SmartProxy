@@ -59,12 +59,11 @@ type GuardStatus = domain.GuardStatus
 // View is the read-only state handed to a snapshot builder under the lock.
 // The builder must not retain the pointers after it returns.
 type View struct {
-	Stats      map[string]map[string]*domain.ProxyStat
-	Active     map[string]struct{}
-	Reserve    []string
-	Params     Params
-	Now        float64
-	Generation uint64
+	Stats   map[string]map[string]*domain.ProxyStat
+	Active  map[string]struct{}
+	Reserve []string
+	Params  Params
+	Now     float64
 }
 
 // Builder turns a View into the immutable snapshot that handouts read.
@@ -81,8 +80,6 @@ type guard struct {
 	journal               map[statKey]statSnapshot
 	removedPremium        []domain.PremiumEntry
 	pausedUpdates         int64
-	completedWindows      int64
-	lastTransition        *float64
 	baseline              *float64
 }
 
@@ -131,9 +128,8 @@ type Store struct {
 	dedup     map[string]float64
 	dedupRing []string
 
-	snapshot   atomic.Pointer[domain.Snapshot]
-	generation uint64
-	clock      func() float64
+	snapshot atomic.Pointer[domain.Snapshot]
+	clock    func() float64
 
 	acceptedSuccess  int64
 	acceptedFailure  int64
@@ -257,12 +253,11 @@ func (s *Store) rebuildLocked(now float64, age bool) domain.Snapshot {
 		}
 	}
 	view := View{
-		Stats:      s.stats,
-		Active:     s.active,
-		Reserve:    s.reserve,
-		Params:     s.p,
-		Now:        now,
-		Generation: s.generation + 1,
+		Stats:   s.stats,
+		Active:  s.active,
+		Reserve: s.reserve,
+		Params:  s.p,
+		Now:     now,
 	}
 	snapshot := s.builder(view)
 	if snapshot.Pools == nil {
@@ -282,8 +277,6 @@ func (s *Store) rebuildLocked(now float64, age bool) domain.Snapshot {
 }
 
 func (s *Store) adoptSnapshotLocked(snapshot *domain.Snapshot) {
-	s.generation++
-	snapshot.Generation = s.generation
 	s.premium = append([]domain.PremiumEntry(nil), snapshot.Premium...)
 	s.premiumByProxy = make(map[string]string, len(s.premium))
 	for _, entry := range s.premium {
@@ -299,13 +292,11 @@ func (s *Store) publishPremiumLocked() {
 	if current == nil {
 		return
 	}
-	s.generation++
 	snapshot := &domain.Snapshot{
-		Generation: s.generation,
-		Pools:      current.Pools,
-		Premium:    append([]domain.PremiumEntry(nil), s.premium...),
-		Active:     current.Active,
-		Reserve:    current.Reserve,
+		Pools:   current.Pools,
+		Premium: append([]domain.PremiumEntry(nil), s.premium...),
+		Active:  current.Active,
+		Reserve: current.Reserve,
 	}
 	s.snapshot.Store(snapshot)
 }
@@ -460,6 +451,7 @@ func (s *Store) syncPremiumLocked() {
 	for _, entry := range s.premium {
 		s.premiumByProxy[entry.Proxy] = entry.Source
 	}
+	s.publishPremiumLocked()
 }
 
 // ApplyActiveDelta applies a committed validation chunk to the in-memory live

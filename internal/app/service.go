@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"time"
 
 	"github.com/fangwangme/SmartProxy/internal/api"
@@ -13,15 +12,17 @@ import (
 	"github.com/fangwangme/SmartProxy/internal/storage"
 )
 
-// Settings builds the access-control view the HTTP layer consumes.
+// Settings builds the access-control view the HTTP layer consumes. The
+// configuration is immutable after publication, so the slices are shared;
+// callers must not mutate them.
 func (a *App) Settings() api.Settings {
 	cfg := a.Config()
 	return api.Settings{
-		Sources:              append([]string(nil), cfg.Sources.Predefined...),
-		CORSAllowedOrigins:   append([]string(nil), cfg.Server.CORSAllowedOrigins...),
-		AllowedIPs:           append([]net.IP(nil), cfg.Server.AllowedIPs...),
+		Sources:              cfg.Sources.Predefined,
+		CORSAllowedOrigins:   cfg.Server.CORSAllowedOrigins,
+		AllowedIPs:           cfg.Server.AllowedIPs,
 		TrustProxyHeaders:    cfg.Server.TrustProxyHeaders,
-		TrustedProxyIPs:      append([]net.IP(nil), cfg.Server.TrustedProxyIPs...),
+		TrustedProxyIPs:      cfg.Server.TrustedProxyIPs,
 		MaxFeedbackLatencyMS: cfg.SourcePool.MaxFeedbackLatencyMS,
 	}
 }

@@ -86,7 +86,7 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 	url := fmt.Sprintf("http://localhost:%d", cfg.Server.Port)
 	live := false
 	for attempt := 0; attempt < 150; attempt++ {
-		if !processAlive(pid) {
+		if !processAlive(pid) || !ownedByBinary(pid) {
 			break
 		}
 		if healthCheck(cfg.Server.Port) {
@@ -97,7 +97,11 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 	}
 	if !live {
 		fmt.Fprintf(stderr, "Failed to start SmartProxy. Check log: %s\n", stderrPath)
-		terminateChild(pid)
+		// The child may have exited and its PID been reused before the health
+		// check gave up; only signal a process that is still this binary.
+		if processAlive(pid) && ownedByBinary(pid) {
+			terminateChild(pid)
+		}
 		_ = os.Remove(pidPath)
 		return 1
 	}
@@ -165,13 +169,13 @@ func status(root string, opts options, stdout, stderr io.Writer) int {
 	data, err := os.ReadFile(pidPath)
 	if err != nil {
 		fmt.Fprintln(stdout, "SmartProxy is not running.")
-		return 1
+		return 0
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
 	if pid <= 0 || !processAlive(pid) {
 		fmt.Fprintln(stdout, "SmartProxy is not running.")
 		_ = os.Remove(pidPath)
-		return 1
+		return 0
 	}
 	if !ownedByBinary(pid) {
 		fmt.Fprintln(stdout, "PID file refers to another process; not treating it as SmartProxy.")
