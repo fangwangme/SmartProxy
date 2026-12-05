@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -106,12 +107,16 @@ func sameHost(left, right string) bool {
 
 func normalizedHost(host string) string {
 	host = strings.ToLower(strings.TrimSpace(host))
-	switch host {
-	case "localhost", "127.0.0.1", "::1", "[::1]":
-		return "loopback"
-	default:
-		return host
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		if ip.IsLoopback() {
+			return "loopback"
+		}
+		return ip.String()
 	}
+	if host == "localhost" {
+		return "loopback"
+	}
+	return host
 }
 
 // Drift describes the differences between a live config and the example.

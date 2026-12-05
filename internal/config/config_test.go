@@ -239,3 +239,25 @@ func TestResolvePathUsesTheProjectRootForRelativePaths(t *testing.T) {
 		t.Fatalf("absolute path changed: %q -> %q", absolute, got)
 	}
 }
+
+func TestProductionTargetCanonicalizesEquivalentIPv6Hosts(t *testing.T) {
+	main := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(main, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	production := "[database]\nhost = 2001:db8::1\nport = 5432\ndbname = proxy_db\n"
+	if err := os.WriteFile(filepath.Join(main, "config", "config.ini"), []byte(production), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worktree := t.TempDir()
+	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+filepath.Join(main, ".git", "worktrees", "branch")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{TestVersion: true, Root: worktree}
+	cfg.Database.Host = "2001:DB8::1"
+	cfg.Database.Port = 5432
+	cfg.Database.DBName = "proxy_db"
+	if err := cfg.CheckProductionTarget(); err == nil {
+		t.Fatal("expected an equivalent IPv6 production host to be refused")
+	}
+}

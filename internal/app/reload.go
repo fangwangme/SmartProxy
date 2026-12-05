@@ -16,6 +16,7 @@ var restartRequired = []string{
 	"[database] connection pool",
 	"[server] port / connection_limit",
 	"[source_pool] proxy_inflight_timeout_seconds",
+	"[backup] stats_restore_max_age_hours",
 	"[logging] log_dir / log_file_base_name / log_retention_days",
 }
 
