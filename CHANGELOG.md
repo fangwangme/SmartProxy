@@ -20,8 +20,9 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   one binary run from the checkout is the whole interface.
 - **TOML configuration**: `config/config.toml` replaces the INI file. List
   settings accept TOML arrays, native strings/numbers/booleans are accepted,
-  and `config migrate` converts a legacy INI file to TOML once. The service
-  does not read INI at runtime.
+  and `config migrate` converts a legacy INI file to TOML once, validating the
+  result with the runtime loader and replacing the target atomically. The
+  service does not read INI at runtime.
 - **`handout_id`**: every handout carries an id; a repeated report is answered
   as a duplicate, an id naming another source or proxy is refused with `400`,
   and an unknown id is scored as unmatched.
@@ -30,7 +31,10 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   `smartproxy_feedback_dedup_evictions_total`,
   `smartproxy_scheduler_pending_jobs{job=...}`,
   `smartproxy_feedback_buffer_entries`,
-  `smartproxy_feedback_buffer_oldest_age_seconds` and
+  `smartproxy_feedback_buffer_oldest_age_seconds`,
+  `smartproxy_feedback_buffer_dropped_entries_total`,
+  `smartproxy_feedback_buffer_dropped_success_total`,
+  `smartproxy_feedback_buffer_dropped_failure_total` and
   `smartproxy_reserve_proxies`.
 - **`GET /api/status`**: version, pool counts, validation state, per-source
   outage-guard state and unmatched feedback.
@@ -59,7 +63,14 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   list raises priority without resetting the failure streak.
 - Shutdown drains HTTP first, then stops the scheduler, writes exactly one
   backup and flushes the feedback buffer. `stop` no longer triggers a second
-  backup.
+  backup. A launch queued after the scheduler has drained is ignored.
+- Reloading a fetch job cancels the old invocation, so the replaced source
+  cannot overlap the new download or move the replacement's schedule.
+- The in-memory feedback aggregate queue is bounded at seven days; during a
+  longer database outage the oldest minutes are dropped, logged, and counted
+  in the dropped metrics.
+- The dashboard chart keys its X axis by absolute timestamp, so the DST
+  fall-back hour's repeated local label stays distinct.
 - Backups are point-in-time across all sources, compact, written every five
   minutes, and readable by v3.3.8 in both directions.
 - CORS headers are sent only on `/api/*` for configured origins; browser
