@@ -47,8 +47,13 @@ stats_backup_path = %q
 		t.Fatalf("startup backup path = %q, want %q", got, want)
 	}
 	beforeFetcher := app.currentFetcher()
-	if _, err := app.Reload(context.Background()); err != nil {
+	details, err := app.Reload(context.Background())
+	if err != nil {
 		t.Fatal(err)
+	}
+	added, ok := details["added_fetcher_jobs"].([]string)
+	if !ok || added == nil {
+		t.Fatalf("added_fetcher_jobs = %#v, want a non-nil empty slice", details["added_fetcher_jobs"])
 	}
 	if app.currentFetcher() == beforeFetcher {
 		t.Fatal("reload did not rebuild the fetcher")

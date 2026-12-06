@@ -34,7 +34,11 @@ func (m *App) runValidation(ctx context.Context) {
 	m.SetValidating(true)
 	defer m.SetValidating(false)
 	started := time.Now()
-	batchStart := started
+	batchStart, err := m.db.Now(ctx)
+	if err != nil {
+		m.logger.Error("validation batch clock query failed", "error", err)
+		return
+	}
 	m.logger.Info("validation batch starting",
 		"proxies", len(rows), "new", counts.newProxies,
 		"revalidation", counts.revalidated, "supplemented", counts.supplemented)

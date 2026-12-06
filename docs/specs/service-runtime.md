@@ -116,12 +116,13 @@ a single flight: when it falls due while still running, one follow-up run is
 marked pending and no further copies queue. Pending and running jobs are
 exported as `smartproxy_scheduler_pending_jobs{job=...}`.
 
-Startup runs restore, the first sync, and the first source refresh itself; the
-scheduler schedules every periodic job one interval after startup, so its first
-tick neither repeats startup work nor overwrites a backup file the restore
-skipped as too old (note that on a warm start, `/ready` waits until the first
-scheduled flush and validation complete). On a cold start (no active proxies)
-validation runs as soon as the first fetches have committed.
+Startup runs restore, the first sync, and the first source refresh itself.
+Validation and the feedback flush are due on the scheduler's first tick, as in
+v3.3.8, so `/ready` recovers immediately from a warm restore. Backup, source
+refresh, and pool refresh keep their full interval from the end of startup, so
+the first tick neither repeats that work nor overwrites a backup file the
+restore skipped as too old. On a cold start (no active proxies) validation runs
+as soon as the first fetches have committed.
 
 ## 6. Shutdown
 

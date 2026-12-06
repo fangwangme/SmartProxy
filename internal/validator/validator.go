@@ -2,6 +2,7 @@
 package validator
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/binary"
@@ -242,10 +243,17 @@ func (v *Validator) requestTarget(ctx context.Context, row domain.ValidationCand
 	if len(body) > 64*1024 {
 		return errMalformed
 	}
-	if !json.Valid(body) {
+	if !validTargetBody(body) {
 		return errMalformed
 	}
 	return nil
+}
+
+// validTargetBody requires a JSON object. Plain json.Valid would also accept
+// null, true and arrays, which no real validation target returns.
+func validTargetBody(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed)
 }
 
 var errMalformed = errors.New("malformed response body")

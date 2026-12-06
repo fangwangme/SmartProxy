@@ -195,6 +195,25 @@ func TestCORSOnlyOnAPIAndOnlyForConfiguredOrigins(t *testing.T) {
 	}
 }
 
+func TestAPIPreflightStillChecksTheIPAllowlist(t *testing.T) {
+	server, _ := testServer(t)
+	denied := request(server, http.MethodOptions, "/api/sources", "203.0.113.9:1", "", map[string]string{
+		"Origin": "https://dash.example", "Access-Control-Request-Method": "GET",
+	})
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("unlisted preflight = %d, want 403", denied.Code)
+	}
+	allowed := request(server, http.MethodOptions, "/api/sources", "127.0.0.1:1", "", map[string]string{
+		"Origin": "https://dash.example", "Access-Control-Request-Method": "GET",
+	})
+	if allowed.Code != http.StatusNoContent {
+		t.Fatalf("loopback preflight = %d, want 204", allowed.Code)
+	}
+	if got := allowed.Header().Get("Access-Control-Allow-Origin"); got != "https://dash.example" {
+		t.Fatalf("preflight allow-origin = %q, want the configured origin", got)
+	}
+}
+
 func TestExternalAccessUsesAllowedIPsAndTrustedProxyChain(t *testing.T) {
 	server, _ := testServer(t)
 	if got := request(server, http.MethodGet, "/api/sources", "203.0.113.9:1", "", nil).Code; got != http.StatusForbidden {

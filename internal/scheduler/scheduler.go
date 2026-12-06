@@ -115,6 +115,17 @@ func (s *Scheduler) SetNextTask(task *Task, next time.Time) {
 	task.next = next
 }
 
+// NextRun reports a task's next due time.
+func (s *Scheduler) NextRun(name string) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	task, ok := s.tasks[name]
+	if !ok {
+		return time.Time{}, false
+	}
+	return task.next, true
+}
+
 // Current reports whether task is still the registered task for its name. A
 // worker that was running across a reload uses it to avoid writing state that
 // belongs to the replacement.

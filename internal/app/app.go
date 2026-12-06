@@ -220,8 +220,10 @@ func dedupTTL(cfg *config.Config) time.Duration {
 }
 
 // Start runs restore, the first sync and the first dashboard source refresh,
-// then starts the scheduler. Periodic jobs are due one interval from now; a
-// fetch job is due now unless the database holds a future backoff deadline.
+// then starts the scheduler. Validation and the feedback flush are due on the
+// first tick, matching v3.3.8 and making /ready recover immediately; the other
+// periodic jobs keep their interval from now. A fetch job is due now unless the
+// database holds a future backoff deadline.
 func (a *App) Start(ctx context.Context) error {
 	a.started = time.Now()
 	a.restore()

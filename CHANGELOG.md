@@ -82,6 +82,22 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   `ts` keys so the DST fall-back hour stays chronological and distinct;
   zero-traffic days render an explicit empty state, and the client falls back
   to the viewer clock when `X-Server-Time` is absent.
+- **Restart readiness**: validation and the feedback flush run on the first
+  scheduler tick, matching v3.3.8, so a warm restart does not leave `/ready`
+  at 503 for a whole validation interval.
+- **Reload response shape**: empty added/removed job and source lists encode as
+  `[]`, not `null`, keeping the v3.3.8 reply shape for external scripts.
+- **Validation clock**: the batch timestamp comes from PostgreSQL `NOW()`, so
+  the idempotency guard and the database writes it guards use one clock.
+- **Preflight authorization**: `OPTIONS /api/*` now passes the same IP
+  allowlist as the request itself.
+- **Validation target body**: a target response must be a JSON object;
+  `null`, `true` and arrays are `malformed_response`.
+- **Doctor backup age**: `doctor` uses the snapshot timestamp the restore path
+  checks, falling back to the file mtime only when it cannot parse it.
+- **Empty premium pool**: `/get-premium-proxy` returns immediately instead of
+  rebuilding every source's candidate pools while holding the state lock; the
+  periodic/validation rebuild repopulates the premium list.
 
 ### Changed
 
@@ -96,9 +112,10 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   `validation_workers` defaults to `200`, `validation_supplement_threshold` to
   `500`, and `stats_backup_interval_seconds` to `300`.
 - **Logging**: completed daily log files are compressed to `.gz` on a
-  background worker and pruned by `log_retention_days` (default `3`);
-  background stderr is captured in `smartproxy.stderr.log` and rotated at
-  10 MiB.
+  background worker and pruned by `log_retention_days` (default `3`).
+  Per-request `--debug` logs from the state store are emitted after the state
+  lock is released, so disk I/O stays off the hot path. Background stderr is
+  captured in `smartproxy.stderr.log` and rotated at 10 MiB.
 - **Deprecated keys**: `[server] production_threads` and `background_workers`
   are accepted with deprecation warnings and ignored; `[source_pool]
   weighted_selection_enabled` is deprecated and only maps `uniform` to

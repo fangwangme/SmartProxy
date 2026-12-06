@@ -73,10 +73,6 @@ func (s *Server) Handler() http.Handler {
 		settings := s.service.Settings()
 
 		s.applyCORS(writer, request, path, settings.CORSAllowedOrigins)
-		if request.Method == http.MethodOptions && strings.HasPrefix(path, "/api/") {
-			writer.WriteHeader(http.StatusNoContent)
-			return
-		}
 		if internalRoutes[path] {
 			if s.refuseBrowser(writer, request) {
 				return
@@ -95,6 +91,12 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 
+		// Preflight is answered only after the same IP rules as the request
+		// itself; v3.3.8's before_request rejected an unauthorized IP here too.
+		if request.Method == http.MethodOptions && strings.HasPrefix(path, "/api/") {
+			writer.WriteHeader(http.StatusNoContent)
+			return
+		}
 		s.route(writer, request, path)
 	})
 }

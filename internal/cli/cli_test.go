@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNoArgumentsPrintsHelp(t *testing.T) {
@@ -143,5 +144,16 @@ func TestStatusNotRunningIsInformational(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, ".smart_proxy.pid")); !os.IsNotExist(err) {
 		t.Fatalf("stale PID file was not removed: %v", err)
+	}
+}
+
+func TestBackupAgePrefersTheSnapshotTimestamp(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	data := []byte(`{"timestamp":"2026-12-06T10:00:00Z"}`)
+	if got := backupAgeAt(data, now.Add(-time.Minute), now); got != 2*time.Hour {
+		t.Fatalf("backup age = %v, want the snapshot timestamp age", got)
+	}
+	if got := backupAgeAt([]byte(`{}`), now.Add(-3*time.Hour), now); got != 3*time.Hour {
+		t.Fatalf("fallback age = %v, want the file mtime age", got)
 	}
 }

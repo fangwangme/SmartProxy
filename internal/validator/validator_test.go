@@ -60,6 +60,26 @@ func TestEarlyDecisionDoesNotReportUntestedTargetsAsFailures(t *testing.T) {
 	}
 }
 
+func TestValidTargetBodyRequiresAJSONObject(t *testing.T) {
+	cases := []struct {
+		body string
+		want bool
+	}{
+		{body: `{"headers":{}}`, want: true},
+		{body: "  {}\n", want: true},
+		{body: `null`, want: false},
+		{body: `true`, want: false},
+		{body: `[]`, want: false},
+		{body: `{bad`, want: false},
+		{body: ``, want: false},
+	}
+	for _, tc := range cases {
+		if got := validTargetBody([]byte(tc.body)); got != tc.want {
+			t.Errorf("validTargetBody(%q) = %v, want %v", tc.body, got, tc.want)
+		}
+	}
+}
+
 func TestDialSOCKS4WritesOneTerminatedRequest(t *testing.T) {
 	cases := []struct {
 		name     string

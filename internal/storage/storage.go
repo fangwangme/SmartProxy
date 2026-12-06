@@ -89,6 +89,19 @@ func (d *DB) Close() {
 	d.pool.Close()
 }
 
+// Now returns the database clock. Validation uses it as the batch timestamp
+// so the idempotency guard and the NOW() writes that follow compare values
+// from one clock, even when the service and PostgreSQL are on different hosts.
+func (d *DB) Now(ctx context.Context) (time.Time, error) {
+	queryCtx, cancel := d.query(ctx)
+	defer cancel()
+	var now time.Time
+	if err := d.pool.QueryRow(queryCtx, `SELECT NOW()`).Scan(&now); err != nil {
+		return time.Time{}, err
+	}
+	return now, nil
+}
+
 // Ping checks the database with the configured query timeout.
 func (d *DB) Ping(ctx context.Context) error {
 	queryCtx, cancel := d.query(ctx)

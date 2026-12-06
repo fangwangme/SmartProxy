@@ -65,7 +65,8 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 	m.jobsMu.Unlock()
 
 	newJobs := make(map[string]*fetchJob, len(next.Jobs))
-	var addedJobs, removedJobs []string
+	addedJobs := make([]string, 0, len(next.Jobs))
+	removedJobs := make([]string, 0, len(oldJobs))
 	for _, definition := range next.Jobs {
 		job := &fetchJob{
 			Name:            definition.Name,
@@ -102,7 +103,8 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 		oldSources[source] = struct{}{}
 	}
 	newSources := map[string]struct{}{}
-	var addedSources, removedSources []string
+	addedSources := make([]string, 0, len(next.Sources.Predefined))
+	removedSources := make([]string, 0, len(old.Sources.Predefined))
 	for _, source := range next.Sources.Predefined {
 		newSources[source] = struct{}{}
 		if _, ok := oldSources[source]; !ok {

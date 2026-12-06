@@ -192,7 +192,8 @@ func doctor(root string, opts options, stdout, stderr io.Writer) int {
 	if info, err := os.Stat(cfg.Backup.Path); err == nil {
 		data, readErr := os.ReadFile(cfg.Backup.Path)
 		if readErr == nil && json.Valid(data) {
-			fmt.Fprintf(stdout, "backup: OK (%s, %s old)\n", humanBytes(info.Size()), time.Since(info.ModTime()).Round(time.Minute))
+			age := backupAgeAt(data, info.ModTime(), time.Now())
+			fmt.Fprintf(stdout, "backup: OK (%s, %s old)\n", humanBytes(info.Size()), age.Round(time.Minute))
 		} else {
 			fmt.Fprintln(stdout, "backup: UNREADABLE")
 			exitCode = 1
@@ -237,6 +238,24 @@ func migrateConfig(root string, opts options, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Migrated %s -> %s (%d sections, %d keys)\n", input, output, sections, keys)
 	return 0
+}
+
+// backupAgeAt prefers the snapshot timestamp the restore path checks; the
+// file mtime is only a fallback for an unreadable timestamp.
+func backupAgeAt(data []byte, mtime, now time.Time) time.Duration {
+	var meta struct {
+		Timestamp string `json:"timestamp"`
+	}
+	if err := json.Unmarshal(data, &meta); err == nil {
+		if timestamp, err := time.Parse(time.RFC3339Nano, meta.Timestamp); err == nil {
+			age := now.Sub(timestamp)
+			if age < 0 {
+				return 0
+			}
+			return age
+		}
+	}
+	return now.Sub(mtime)
 }
 
 func fileSizeLabel(path string) string {

@@ -67,8 +67,13 @@ func (m *App) loadJobs(cfg *config.Config) {
 
 func (m *App) wireScheduler(start time.Time) {
 	cfg := m.Config()
-	m.scheduler.Add(validationTask, cfg.Scheduler.ValidationInterval, start.Add(cfg.Scheduler.ValidationInterval), m.runValidation)
-	m.scheduler.Add(flushTask, cfg.Scheduler.StatsFlushInterval, start.Add(cfg.Scheduler.StatsFlushInterval), m.runFlush)
+	// v3.3.8 ran validation and the feedback flush on its first scheduler
+	// iteration. Doing the same here publishes a fresh validation result and
+	// flush timestamp immediately after a restart, so /ready does not stay
+	// 503 for a whole interval; restore, sync and the source refresh have
+	// already completed before this point.
+	m.scheduler.Add(validationTask, cfg.Scheduler.ValidationInterval, start, m.runValidation)
+	m.scheduler.Add(flushTask, cfg.Scheduler.StatsFlushInterval, start, m.runFlush)
 	m.scheduler.Add(sourceRefreshTask, cfg.Scheduler.SourceRefresh, start.Add(cfg.Scheduler.SourceRefresh), m.runSourceRefresh)
 	m.scheduler.Add(poolRefreshTask, cfg.SourcePool.PoolRefresh, start.Add(cfg.SourcePool.PoolRefresh), m.runPoolRefresh)
 	if cfg.Backup.Enabled {

@@ -19,12 +19,29 @@ const (
 
 type FeedbackResult = domain.FeedbackResult
 
+type debugEntry struct {
+	message string
+	args    []any
+}
+
 // ProcessFeedback scores one report. The API boundary has already validated
 // the wire types; this function owns every reputation decision.
 func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float64, failureKind, handoutID string) FeedbackResult {
 	source = s.NormalizeSource(source)
 	now := s.clock()
 	s.mu.Lock()
+	var debugLogs []debugEntry
+	logDebug := func(message string, args ...any) {
+		if !s.debug {
+			return
+		}
+		debugLogs = append(debugLogs, debugEntry{message: message, args: args})
+	}
+	defer func() {
+		for _, entry := range debugLogs {
+			s.logger.Debug(entry.message, entry.args...)
+		}
+	}()
 	defer s.mu.Unlock()
 
 	matched := false
@@ -38,7 +55,7 @@ func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float
 				unknownID = true
 			} else if lease.Source != source || lease.Proxy != proxy {
 				s.mismatch++
-				s.logger.Debug("feedback mismatch", "source", source, "proxy", proxy, "handout_id", handoutID)
+				logDebug("feedback mismatch", "source", source, "proxy", proxy, "handout_id", handoutID)
 				return FeedbackResult{Outcome: FeedbackMismatch}
 			} else {
 				s.closeLeaseLocked(lease, now)
@@ -46,7 +63,7 @@ func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float
 			}
 		} else if s.isDuplicateLocked(handoutID, now) {
 			s.duplicate++
-			s.logger.Debug("feedback duplicate", "source", source, "proxy", proxy, "handout_id", handoutID)
+			logDebug("feedback duplicate", "source", source, "proxy", proxy, "handout_id", handoutID)
 			return FeedbackResult{Outcome: FeedbackDuplicate}
 		} else {
 			unknownID = true
@@ -60,15 +77,15 @@ func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float
 		switch {
 		case matched:
 		case unknownID:
-			s.countUnmatchedLocked(source, proxy, "unknown handout")
+			s.countUnmatchedLocked(source, proxy, "unknown handout", &debugLogs)
 		case handoutID != "":
-			s.countUnmatchedLocked(source, proxy, "no handout")
+			s.countUnmatchedLocked(source, proxy, "no handout", &debugLogs)
 		default:
 			if stat == nil || !s.closeOldestLocked(stat, now) {
-				s.countUnmatchedLocked(source, proxy, "no handout")
+				s.countUnmatchedLocked(source, proxy, "no handout", &debugLogs)
 			}
 		}
-		s.logger.Debug("feedback unscored", "source", source, "proxy", proxy, "status", status)
+		logDebug("feedback unscored", "source", source, "proxy", proxy, "status", status)
 		s.warnUnscoredLocked(source, status)
 		return FeedbackResult{Outcome: FeedbackUnscored}
 	}
@@ -96,11 +113,11 @@ func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float
 	reportedStat := s.statsPool(source)[proxy]
 	if !matched {
 		if unknownID {
-			s.countUnmatchedLocked(source, proxy, "unknown handout")
+			s.countUnmatchedLocked(source, proxy, "unknown handout", &debugLogs)
 		} else if reportedStat == nil {
-			s.countUnmatchedLocked(source, proxy, "unknown proxy")
+			s.countUnmatchedLocked(source, proxy, "unknown proxy", &debugLogs)
 		} else if !s.closeOldestLocked(reportedStat, now) {
-			s.countUnmatchedLocked(source, proxy, "no handout")
+			s.countUnmatchedLocked(source, proxy, "no handout", &debugLogs)
 		}
 	}
 
@@ -149,8 +166,11 @@ func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float
 		if stat == nil {
 			continue
 		}
-		removed := s.applyFeedbackLocked(source, target, proxy, stat, success, latency, now)
+		removed, before, after := s.applyFeedbackLocked(source, target, proxy, stat, success, latency, now)
 		premiumChanged = premiumChanged || removed
+		logDebug("feedback scored",
+			"source", target, "proxy", proxy, "success", success,
+			"score_before", before, "score_after", after)
 	}
 	if premiumChanged {
 		s.publishPremiumLocked()
@@ -171,9 +191,15 @@ func classifyStatus(status int) (success bool, scored bool) {
 	}
 }
 
-func (s *Store) countUnmatchedLocked(source, proxy, reason string) {
+func (s *Store) countUnmatchedLocked(source, proxy, reason string, debugLogs *[]debugEntry) {
 	s.unmatched++
-	s.logger.Debug("feedback unmatched", "source", source, "proxy", proxy, "reason", reason)
+	if !s.debug {
+		return
+	}
+	*debugLogs = append(*debugLogs, debugEntry{
+		message: "feedback unmatched",
+		args:    []any{"source", source, "proxy", proxy, "reason", reason},
+	})
 }
 
 func (s *Store) warnUnscoredLocked(source string, status int) {
@@ -189,7 +215,7 @@ func (s *Store) warnUnscoredLocked(source string, status int) {
 		"source", source, "status", status)
 }
 
-func (s *Store) applyFeedbackLocked(reportingSource, source, proxy string, stat *domain.ProxyStat, success bool, latency *float64, now float64) bool {
+func (s *Store) applyFeedbackLocked(reportingSource, source, proxy string, stat *domain.ProxyStat, success bool, latency *float64, now float64) (bool, float64, float64) {
 	if success {
 		stat.SuccessCount++
 		if latency != nil {
@@ -212,15 +238,11 @@ func (s *Store) applyFeedbackLocked(reportingSource, source, proxy string, stat 
 	stat.LastFeedbackTS = &now
 	oldScore := stat.Score
 	scoring.Update(stat, s.p.Scoring, success, now)
+	removed := false
 	if !domain.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
-		if s.removePremiumLocked(reportingSource, source, proxy) {
-			return true
-		}
+		removed = s.removePremiumLocked(reportingSource, source, proxy)
 	}
-	s.logger.Debug("feedback scored",
-		"source", source, "proxy", proxy, "success", success,
-		"score_before", oldScore, "score_after", stat.Score)
-	return false
+	return removed, oldScore, stat.Score
 }
 
 // removePremiumLocked demotes one premium entry, journaling it on the

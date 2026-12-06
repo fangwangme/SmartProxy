@@ -6,6 +6,7 @@
 package state
 
 import (
+	"context"
 	"log/slog"
 	"math/rand"
 	"sort"
@@ -116,6 +117,7 @@ type Store struct {
 	builder Builder
 	draw    DrawFunc
 	logger  *slog.Logger
+	debug   bool
 
 	stats          map[string]map[string]*domain.ProxyStat
 	active         map[string]struct{}
@@ -174,6 +176,7 @@ func New(p Params, logger *slog.Logger, builder Builder, draw DrawFunc) *Store {
 		builder:        builder,
 		draw:           draw,
 		logger:         logger,
+		debug:          logger.Enabled(context.Background(), slog.LevelDebug),
 		stats:          map[string]map[string]*domain.ProxyStat{},
 		active:         map[string]struct{}{},
 		guards:         map[string]*guard{},
@@ -401,7 +404,6 @@ func (s *Store) Handout(source string) *Handout {
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	stat := s.statsPool(source)[proxy]
 	if stat == nil {
 		value := scoring.NewStat(s.p.Scoring)
@@ -409,7 +411,11 @@ func (s *Store) Handout(source string) *Handout {
 		s.statsPool(source)[proxy] = stat
 	}
 	id := s.markHandedOutLocked(source, proxy, stat, s.clock())
-	s.logger.Debug("handout", "source", source, "proxy", proxy, "handout_id", id)
+	s.mu.Unlock()
+	// Logging touches the disk; keep it outside the state lock.
+	if s.debug {
+		s.logger.Debug("handout", "source", source, "proxy", proxy, "handout_id", id)
+	}
 	return &Handout{Proxy: proxy, Source: source, HandoutID: id}
 }
 
@@ -433,17 +439,9 @@ func (s *Store) PremiumHandout() *Handout {
 		candidates = append(candidates, entry)
 	}
 	if len(candidates) == 0 {
-		s.syncPremiumLocked()
-		for _, entry := range s.premium {
-			if _, active := s.active[entry.Proxy]; !active {
-				continue
-			}
-			if stat := s.statsPool(entry.Source)[entry.Proxy]; stat != nil {
-				candidates = append(candidates, entry)
-			}
-		}
-	}
-	if len(candidates) == 0 {
+		// Do not rebuild every source's pools for an empty premium request;
+		// the periodic/validation rebuild repopulates the list. A cold or
+		// fully demoted premium pool returns 404 immediately.
 		return nil
 	}
 	s.rngMu.Lock()
@@ -455,26 +453,6 @@ func (s *Store) PremiumHandout() *Handout {
 	}
 	id := s.markHandedOutLocked(choice.Source, choice.Proxy, stat, now)
 	return &Handout{Proxy: choice.Proxy, Source: choice.Source, HandoutID: id}
-}
-
-func (s *Store) syncPremiumLocked() {
-	if s.builder == nil {
-		return
-	}
-	view := View{
-		Stats:   s.stats,
-		Active:  s.active,
-		Reserve: s.reserve,
-		Params:  s.p,
-		Now:     s.clock(),
-	}
-	snapshot := s.builder(view)
-	s.premium = append([]domain.PremiumEntry(nil), snapshot.Premium...)
-	s.premiumByProxy = make(map[string]string, len(s.premium))
-	for _, entry := range s.premium {
-		s.premiumByProxy[entry.Proxy] = entry.Source
-	}
-	s.publishPremiumLocked()
 }
 
 // ApplyActiveDelta applies a committed validation chunk to the in-memory live
