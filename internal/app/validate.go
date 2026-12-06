@@ -151,6 +151,20 @@ type validationCommitState struct {
 func (m *App) commitValidationChunks(results <-chan validator.Result, done chan<- struct{}, batchStart time.Time, cfg *config.Config, lookup map[int64]string, state *validationCommitState) {
 	defer close(done)
 	var pending []validator.Result
+	var pendingSuccess, pendingFailure []string
+	lastApply := time.Time{}
+	applyActive := func(force bool) {
+		if len(pendingSuccess) == 0 && len(pendingFailure) == 0 {
+			return
+		}
+		if !force && time.Since(lastApply) < time.Second {
+			return
+		}
+		m.store.ApplyActiveDelta(pendingSuccess, pendingFailure, nowSeconds())
+		pendingSuccess, pendingFailure = nil, nil
+		lastApply = time.Now()
+	}
+	defer applyActive(true)
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	flush := func() {
@@ -191,7 +205,9 @@ func (m *App) commitValidationChunks(results <-chan validator.Result, done chan<
 			}
 		}
 		if len(successURLs) > 0 || len(failureURLs) > 0 {
-			m.store.ApplyActiveDelta(successURLs, failureURLs, nowSeconds())
+			pendingSuccess = append(pendingSuccess, successURLs...)
+			pendingFailure = append(pendingFailure, failureURLs...)
+			applyActive(false)
 		}
 		pending = pending[:0]
 	}

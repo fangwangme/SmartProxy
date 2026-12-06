@@ -27,6 +27,7 @@ const (
 	backupTask        = "backup"
 	sourceRefreshTask = "source_refresh"
 	poolRefreshTask   = "pool_refresh"
+	proxyCleanupTask  = "proxy_cleanup"
 )
 
 func fetchTaskName(name string) string { return "fetch:" + name }
@@ -76,6 +77,7 @@ func (m *App) wireScheduler(start time.Time) {
 	m.scheduler.Add(flushTask, cfg.Scheduler.StatsFlushInterval, start, m.runFlush)
 	m.scheduler.Add(sourceRefreshTask, cfg.Scheduler.SourceRefresh, start.Add(cfg.Scheduler.SourceRefresh), m.runSourceRefresh)
 	m.scheduler.Add(poolRefreshTask, cfg.SourcePool.PoolRefresh, start.Add(cfg.SourcePool.PoolRefresh), m.runPoolRefresh)
+	m.scheduler.Add(proxyCleanupTask, 24*time.Hour, start, m.runProxyCleanup)
 	if cfg.Backup.Enabled {
 		m.scheduler.Add(backupTask, cfg.Backup.Interval, start.Add(cfg.Backup.Interval), m.runBackup)
 	}
@@ -100,6 +102,26 @@ func (m *App) runPoolRefresh(ctx context.Context) {
 	started := time.Now()
 	m.store.RefreshPools(float64(time.Now().UnixNano()) / float64(time.Second))
 	m.setPlanRefreshDuration(time.Since(started).Seconds())
+}
+
+const proxyRetention = 30 * 24 * time.Hour
+
+func (m *App) runProxyCleanup(ctx context.Context) {
+	cfg := m.Config()
+	queryCtx, cancel := context.WithTimeout(ctx, cfg.Database.QueryTimeout)
+	removed, err := m.db.DeleteInactiveProxies(queryCtx, time.Now().Add(-proxyRetention))
+	cancel()
+	if err != nil {
+		m.logger.Warn("inactive proxy cleanup failed", "error", err)
+		return
+	}
+	if removed == 0 {
+		return
+	}
+	m.logger.Info("inactive proxies removed", "rows", removed, "retention_days", 30)
+	if err := m.syncFromDB(ctx); err != nil {
+		m.logger.Warn("proxy sync after cleanup failed", "error", err)
+	}
 }
 
 func (m *App) runSourceRefresh(ctx context.Context) {

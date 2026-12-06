@@ -76,21 +76,21 @@ func (s *Server) handleDailyStats(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, http.StatusBadRequest, "Invalid date format. Use YYYY-MM-DD.")
 		return
 	}
-	success, failure, found, err := s.service.DailyStats(request.Context(), source, start, end)
-	if err != nil {
-		writeStatsError(writer)
-		return
-	}
-	if !found {
-		writeJSON(writer, http.StatusOK, dailyStats{})
-		return
-	}
-	total := success + failure
-	rate := 0.0
-	if total > 0 {
-		rate = round2(float64(success) / float64(total) * 100)
-	}
-	writeJSON(writer, http.StatusOK, dailyStats{TotalRequests: total, TotalSuccess: success, SuccessRate: rate})
+	s.serveStats(writer, request, start, func() (any, error) {
+		success, failure, found, err := s.service.DailyStats(request.Context(), source, start, end)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return dailyStats{}, nil
+		}
+		total := success + failure
+		rate := 0.0
+		if total > 0 {
+			rate = round2(float64(success) / float64(total) * 100)
+		}
+		return dailyStats{TotalRequests: total, TotalSuccess: success, SuccessRate: rate}, nil
+	})
 }
 
 func (s *Server) handleTimeseries(writer http.ResponseWriter, request *http.Request) {
@@ -114,12 +114,13 @@ func (s *Server) handleTimeseries(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, http.StatusBadRequest, "Invalid date format. Use YYYY-MM-DD.")
 		return
 	}
-	rows, err := s.service.TimeseriesStats(request.Context(), source, start, end)
-	if err != nil {
-		writeStatsError(writer)
-		return
-	}
-	writeJSON(writer, http.StatusOK, aggregateSlots(start, end, interval, rows))
+	s.serveStats(writer, request, start, func() (any, error) {
+		rows, err := s.service.TimeseriesStats(request.Context(), source, start, end)
+		if err != nil {
+			return nil, err
+		}
+		return aggregateSlots(start, end, interval, rows), nil
+	})
 }
 
 func (s *Server) handleOverview(writer http.ResponseWriter, request *http.Request) {
@@ -138,44 +139,45 @@ func (s *Server) handleOverview(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, http.StatusBadRequest, "Invalid date format. Use YYYY-MM-DD.")
 		return
 	}
-	rows, err := s.service.OverviewStats(request.Context(), start, end)
-	if err != nil {
-		writeStatsError(writer)
-		return
-	}
-	bySource := map[string][]domain.MinuteStat{}
-	for _, row := range rows {
-		bySource[row.Source] = append(bySource[row.Source], row)
-	}
-	observed := make([]string, 0, len(bySource))
-	for source := range bySource {
-		observed = append(observed, source)
-	}
-	sort.Strings(observed)
-	if len(observed) == 0 {
-		observed = s.service.DashboardSources()
+	s.serveStats(writer, request, start, func() (any, error) {
+		rows, err := s.service.OverviewStats(request.Context(), start, end)
+		if err != nil {
+			return nil, err
+		}
+		bySource := map[string][]domain.MinuteStat{}
+		for _, row := range rows {
+			bySource[row.Source] = append(bySource[row.Source], row)
+		}
+		observed := make([]string, 0, len(bySource))
+		for source := range bySource {
+			observed = append(observed, source)
+		}
 		sort.Strings(observed)
-	}
-	payload := make([]overviewSource, 0, len(observed))
-	for _, source := range observed {
-		sourceRows := bySource[source]
-		var success, failure int64
-		for _, row := range sourceRows {
-			success += row.Success
-			failure += row.Failure
+		if len(observed) == 0 {
+			observed = s.service.DashboardSources()
+			sort.Strings(observed)
 		}
-		total := success + failure
-		rate := 0.0
-		if total > 0 {
-			rate = round2(float64(success) / float64(total) * 100)
+		payload := make([]overviewSource, 0, len(observed))
+		for _, source := range observed {
+			sourceRows := bySource[source]
+			var success, failure int64
+			for _, row := range sourceRows {
+				success += row.Success
+				failure += row.Failure
+			}
+			total := success + failure
+			rate := 0.0
+			if total > 0 {
+				rate = round2(float64(success) / float64(total) * 100)
+			}
+			payload = append(payload, overviewSource{
+				Source:     source,
+				Daily:      dailyStats{TotalRequests: total, TotalSuccess: success, SuccessRate: rate},
+				Timeseries: aggregateSlots(start, end, interval, sourceRows),
+			})
 		}
-		payload = append(payload, overviewSource{
-			Source:     source,
-			Daily:      dailyStats{TotalRequests: total, TotalSuccess: success, SuccessRate: rate},
-			Timeseries: aggregateSlots(start, end, interval, sourceRows),
-		})
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"sources": payload})
+		return map[string]any{"sources": payload}, nil
+	})
 }
 
 func aggregateSlots(start, end time.Time, interval int, rows []domain.MinuteStat) []timeseriesPoint {

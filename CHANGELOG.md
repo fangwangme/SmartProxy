@@ -118,6 +118,20 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   Per-request `--debug` logs from the state store are emitted after the state
   lock is released, so disk I/O stays off the hot path. Background stderr is
   captured in `smartproxy.stderr.log` and rotated at 10 MiB.
+- **Hot-path performance**: handout source normalization is lock-free, handout
+  ids are generated outside the state lock, random draws use a per-P pool,
+  candidate-pool sort keys are precomputed, validation uses a fixed worker
+  pool, and settings, server-time and pool counts are read without locks.
+- **Stats caching**: historical dashboard dates are cached with ETags and
+  `304` replies; the current day is cached for 10 seconds.
+- **Coalesced pool refresh**: committed validation deltas are applied at most
+  once per second before rebuilding all candidate pools.
+- **Inactive proxy retention**: a daily cleanup removes inactive proxies not
+  seen or validated for 30 days.
+- **Ready ping cache**: `/ready` reuses a database health result for up to 5
+  seconds.
+- **Premium handout**: an empty premium list recomputes at most once per
+  second after feedback instead of rebuilding every source's pools per request.
 - **Deprecated keys**: `[server] production_threads` and `background_workers`
   are accepted with deprecation warnings and ignored; `[source_pool]
   weighted_selection_enabled` is deprecated and only maps `uniform` to

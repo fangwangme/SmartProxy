@@ -62,5 +62,6 @@ export interface ChartPoint {
 export interface ChartRow {
   time: string
   ts: string
+  epochMs: number
   bySource: Record<string, ChartPoint>
 }

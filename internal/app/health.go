@@ -151,11 +151,29 @@ func (a *App) ProcessFeedback(source, proxy string, status int, latency *float64
 	return a.store.ProcessFeedback(source, proxy, status, latency, failureKind, handoutID)
 }
 
+const readyPingTTL = 5 * time.Second
+
+// databaseReady caches the readiness ping for a short window. The cache also
+// stores a failure, so a probe storm cannot hammer a database that is down.
+func (a *App) databaseReady(ctx context.Context) bool {
+	a.pingMu.Lock()
+	defer a.pingMu.Unlock()
+	if !a.pingAt.IsZero() && time.Since(a.pingAt) < readyPingTTL {
+		return a.pingOK
+	}
+	ok := a.db.Ping(ctx) == nil
+	if ctx.Err() == nil {
+		a.pingAt = time.Now()
+		a.pingOK = ok
+	}
+	return ok
+}
+
 // Ready evaluates every dependency.
 func (a *App) Ready(ctx context.Context) domain.Readiness {
 	cfg := a.Config()
 	now := float64(time.Now().UnixNano()) / float64(time.Second)
-	database := a.db.Ping(ctx) == nil
+	database := a.databaseReady(ctx)
 	schedulerReady := a.running.Load() && !a.shuttingDown.Load()
 	validation := a.validationReady(now, cfg.Server.ReadinessValidationMaxAge.Seconds())
 	flush := a.flushReady(now, cfg.Server.ReadinessFlushMaxAge.Seconds())

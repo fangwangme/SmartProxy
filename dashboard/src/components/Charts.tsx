@@ -14,6 +14,7 @@ import type { ChartRow } from '../types/api'
 import { computeTicks, hasTraffic } from '../utils/chartData'
 
 const VOLUME_DASH = '5 4'
+const CHART_MARGIN = { top: 4, right: 4, left: -8, bottom: 0 }
 
 interface TooltipPayloadEntry {
   payload?: ChartRow
@@ -171,6 +172,23 @@ const Charts = ({
     () => new Map(rows.map((row) => [row.ts, row.time])),
     [rows],
   )
+  const tickFormatter = useMemo(
+    () => (value: string) => timeByTS.get(value) ?? value,
+    [timeByTS],
+  )
+  const axis = useMemo(
+    () => ({
+      stroke: palette.bg3,
+      tick: { fill: palette.fg4, fontSize: 11 },
+      tickLine: false,
+    }),
+    [palette],
+  )
+  const cursor = useMemo(() => ({ stroke: palette.bg4 }), [palette])
+  const volumeDomain = useMemo<[number, (max: number) => number]>(
+    () => [0, (max: number) => Math.max(1, Math.ceil(max * 2.2))],
+    [],
+  )
 
   const dataKeys = useMemo(
     () =>
@@ -186,13 +204,7 @@ const Charts = ({
     [chartSources, colors],
   )
 
-  const hasData = hasTraffic(rows)
-
-  const axis = {
-    stroke: palette.bg3,
-    tick: { fill: palette.fg4, fontSize: 11 },
-    tickLine: false,
-  }
+  const hasData = useMemo(() => hasTraffic(rows), [rows])
 
   return (
     <section className="rounded-card border border-bg3 bg-bg1 px-3 pb-3 pt-2.5">
@@ -221,13 +233,13 @@ const Charts = ({
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={rows}
-              margin={{ top: 4, right: 4, left: -8, bottom: 0 }}
+              margin={CHART_MARGIN}
             >
               <CartesianGrid strokeDasharray="3 3" stroke={palette.bg2} />
               <XAxis
                 dataKey="ts"
                 ticks={ticks}
-                tickFormatter={(value: string) => timeByTS.get(value) ?? value}
+                tickFormatter={tickFormatter}
                 {...axis}
               />
               <YAxis
@@ -244,10 +256,10 @@ const Charts = ({
                 width={48}
                 // Head-room multiplier: volume stays a low band under the
                 // success-rate lines instead of sweeping the full height.
-                domain={[0, (max: number) => Math.max(1, Math.ceil(max * 2.2))]}
+                domain={volumeDomain}
                 {...axis}
               />
-              <Tooltip cursor={{ stroke: palette.bg4 }} content={tooltip} />
+              <Tooltip cursor={cursor} content={tooltip} />
 
               {/* Volume first so the success-rate strokes paint on top. */}
               {chartSources.map((source, index) => (

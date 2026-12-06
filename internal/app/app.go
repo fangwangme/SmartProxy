@@ -57,6 +57,10 @@ type App struct {
 
 	ops opsState
 
+	pingMu sync.Mutex
+	pingAt time.Time
+	pingOK bool
+
 	started      time.Time
 	running      atomic.Bool
 	shuttingDown atomic.Bool

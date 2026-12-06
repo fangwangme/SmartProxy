@@ -137,6 +137,9 @@ type Store struct {
 	snapshot atomic.Pointer[domain.Snapshot]
 	clock    func() float64
 
+	premiumDirty   bool
+	premiumChecked time.Time
+
 	acceptedSuccess  int64
 	acceptedFailure  int64
 	acceptedUnscored int64
@@ -331,6 +334,8 @@ func (s *Store) rebuildLocked(now float64, age bool) domain.Snapshot {
 }
 
 func (s *Store) adoptSnapshotLocked(snapshot *domain.Snapshot) {
+	s.premiumDirty = false
+	s.premiumChecked = time.Now()
 	s.premium = append([]domain.PremiumEntry(nil), snapshot.Premium...)
 	s.premiumByProxy = make(map[string]string, len(s.premium))
 	for _, entry := range s.premium {
@@ -466,7 +471,31 @@ func (s *Store) PremiumHandout() *Handout {
 	id := uuid.NewString()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var candidates []domain.PremiumEntry
+	candidates := s.premiumCandidatesLocked()
+	if len(candidates) == 0 && s.premiumDirty && time.Since(s.premiumChecked) >= time.Second {
+		// A feedback may have created the first premium proxy. Recompute at
+		// most once per second instead of rebuilding all pools per request.
+		s.premiumChecked = time.Now()
+		s.syncPremiumLocked()
+		s.premiumDirty = false
+		candidates = s.premiumCandidatesLocked()
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	rng := s.randPool.Get().(*rand.Rand)
+	choice := candidates[rng.Intn(len(candidates))]
+	s.randPool.Put(rng)
+	stat := s.statsPool(choice.Source)[choice.Proxy]
+	if stat == nil {
+		return nil
+	}
+	s.markHandedOutLocked(choice.Source, choice.Proxy, id, stat, now)
+	return &Handout{Proxy: choice.Proxy, Source: choice.Source, HandoutID: id}
+}
+
+func (s *Store) premiumCandidatesLocked() []domain.PremiumEntry {
+	candidates := make([]domain.PremiumEntry, 0, len(s.premium))
 	for _, entry := range s.premium {
 		stat := s.statsPool(entry.Source)[entry.Proxy]
 		if stat == nil {
@@ -480,21 +509,27 @@ func (s *Store) PremiumHandout() *Handout {
 		}
 		candidates = append(candidates, entry)
 	}
-	if len(candidates) == 0 {
-		// Do not rebuild every source's pools for an empty premium request;
-		// the periodic/validation rebuild repopulates the list. A cold or
-		// fully demoted premium pool returns 404 immediately.
-		return nil
+	return candidates
+}
+
+func (s *Store) syncPremiumLocked() {
+	if s.builder == nil {
+		return
 	}
-	rng := s.randPool.Get().(*rand.Rand)
-	choice := candidates[rng.Intn(len(candidates))]
-	s.randPool.Put(rng)
-	stat := s.statsPool(choice.Source)[choice.Proxy]
-	if stat == nil {
-		return nil
+	view := View{
+		Stats:   s.stats,
+		Active:  s.active,
+		Reserve: s.reserve,
+		Params:  s.p,
+		Now:     s.clock(),
 	}
-	s.markHandedOutLocked(choice.Source, choice.Proxy, id, stat, now)
-	return &Handout{Proxy: choice.Proxy, Source: choice.Source, HandoutID: id}
+	snapshot := s.builder(view)
+	s.premium = append([]domain.PremiumEntry(nil), snapshot.Premium...)
+	s.premiumByProxy = make(map[string]string, len(s.premium))
+	for _, entry := range s.premium {
+		s.premiumByProxy[entry.Proxy] = entry.Source
+	}
+	s.publishPremiumLocked()
 }
 
 // ApplyActiveDelta applies a committed validation chunk to the in-memory live

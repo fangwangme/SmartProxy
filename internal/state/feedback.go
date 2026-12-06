@@ -238,6 +238,7 @@ func (s *Store) applyFeedbackLocked(reportingSource, source, proxy string, stat 
 	stat.LastFeedbackTS = &now
 	oldScore := stat.Score
 	scoring.Update(stat, s.p.Scoring, success, now)
+	s.premiumDirty = true
 	removed := false
 	if !domain.PremiumGrade(stat, s.p.PremiumMinUsage, s.p.Baseline) {
 		removed = s.removePremiumLocked(reportingSource, source, proxy)

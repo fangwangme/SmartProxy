@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A v3.3.8 database is still reachable, but its queries would fail one by one
@@ -65,5 +66,32 @@ func TestCheckSchemaIgnoresTablesInOtherSchemas(t *testing.T) {
 	}
 	if !ok {
 		t.Fatal("CheckSchema counted tables from another schema")
+	}
+}
+
+func TestInactiveProxyCleanupRespectsRetention(t *testing.T) {
+	database, pool, _ := testDatabase(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO proxies (protocol, ip, port, is_active, last_validated_at, last_seen_at, created_at)
+		VALUES
+		('http', '192.0.2.10', 1, false, NOW() - INTERVAL '40 days', NOW() - INTERVAL '40 days', NOW() - INTERVAL '40 days'),
+		('http', '192.0.2.11', 2, false, NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days'),
+		('http', '192.0.2.12', 3, true, NOW() - INTERVAL '40 days', NOW() - INTERVAL '40 days', NOW() - INTERVAL '40 days')`); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := database.DeleteInactiveProxies(ctx, time.Now().Add(-30*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want the one stale inactive row", removed)
+	}
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM proxies`).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 2 {
+		t.Fatalf("remaining rows = %d, want the recent inactive and the active row", remaining)
 	}
 }

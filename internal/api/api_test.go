@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ type fakeRuntime struct {
 	dailyFound   bool
 	statsRows    []domain.MinuteStat
 	statsErr     error
+	statsCalls   atomic.Int32
 }
 
 func (f *fakeRuntime) Settings() Settings                    { return f.settings }
@@ -74,9 +76,11 @@ func (f *fakeRuntime) DailyStats(context.Context, string, time.Time, time.Time) 
 	return f.dailySuccess, f.dailyFailure, f.dailyFound, f.statsErr
 }
 func (f *fakeRuntime) TimeseriesStats(context.Context, string, time.Time, time.Time) ([]domain.MinuteStat, error) {
+	f.statsCalls.Add(1)
 	return f.statsRows, f.statsErr
 }
 func (f *fakeRuntime) OverviewStats(context.Context, time.Time, time.Time) ([]domain.MinuteStat, error) {
+	f.statsCalls.Add(1)
 	return f.statsRows, f.statsErr
 }
 
@@ -310,5 +314,30 @@ func TestFeedbackRejectsMalformedPayloads(t *testing.T) {
 	longSource := `{"source":"` + strings.Repeat("a", 51) + `","proxy":"p","status":100}`
 	if got := request(server, http.MethodPost, "/feedback", "127.0.0.1:1", longSource, map[string]string{"Content-Type": "application/json"}).Code; got != http.StatusBadRequest {
 		t.Fatalf("51-character source = %d, want 400", got)
+	}
+}
+
+func TestStatsOverviewCacheAndETag(t *testing.T) {
+	server, _ := testServer(t)
+	fake := server.service.(*fakeRuntime)
+	target := "/api/stats/overview?date=2020-01-02&interval=5"
+	first := request(server, http.MethodGet, target, "127.0.0.1:1", "", nil)
+	if first.Code != http.StatusOK {
+		t.Fatalf("first overview = %d, want 200", first.Code)
+	}
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("overview response has no ETag")
+	}
+	if got := fake.statsCalls.Load(); got != 1 {
+		t.Fatalf("stats calls = %d, want 1", got)
+	}
+	second := request(server, http.MethodGet, target, "127.0.0.1:1", "", nil)
+	if second.Code != http.StatusOK || fake.statsCalls.Load() != 1 {
+		t.Fatalf("cached overview = %d, calls=%d, want 200/1", second.Code, fake.statsCalls.Load())
+	}
+	third := request(server, http.MethodGet, target, "127.0.0.1:1", "", map[string]string{"If-None-Match": etag})
+	if third.Code != http.StatusNotModified || fake.statsCalls.Load() != 1 {
+		t.Fatalf("conditional overview = %d, calls=%d, want 304/1", third.Code, fake.statsCalls.Load())
 	}
 }

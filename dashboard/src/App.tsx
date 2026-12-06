@@ -189,10 +189,9 @@ const App = () => {
     const nowEpochMs = serverNowEpochMs()
     if (nowEpochMs !== null) {
       const startEpochMs = nowEpochMs - windowMinutes * 60_000
-      return allRows.filter((row) => {
-        const slotEpochMs = Date.parse(row.ts)
-        return Number.isFinite(slotEpochMs) && slotEpochMs >= startEpochMs && slotEpochMs <= nowEpochMs
-      })
+      return allRows.filter(
+        (row) => row.epochMs >= startEpochMs && row.epochMs <= nowEpochMs,
+      )
     }
 
     const nowMinutes = currentMinutes(serverNowMinutes())

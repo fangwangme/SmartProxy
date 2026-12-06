@@ -141,8 +141,12 @@ func BuildPool(
 		share = float64(exploration) / float64(capacity)
 	}
 	topScore := 0.0
-	if capacity > 0 && len(entries) > 0 {
-		topScore = entries[0].score
+	if len(pool) > 0 {
+		if stat := stats[pool[0]]; stat != nil {
+			topScore = stat.Score
+		} else {
+			topScore = baseline
+		}
 	}
 	return domain.CandidateDraw{
 		Pool:             pool,

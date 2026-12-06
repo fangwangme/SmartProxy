@@ -91,6 +91,21 @@ func (d *DB) GetActiveProxiesToRevalidate(ctx context.Context, intervalMinutes, 
 	return scanRows(rows)
 }
 
+// DeleteInactiveProxies removes failed proxies that have not been seen or
+// validated since before the cutoff. Active rows are never removed.
+func (d *DB) DeleteInactiveProxies(ctx context.Context, before time.Time) (int64, error) {
+	queryCtx, cancel := d.query(ctx)
+	defer cancel()
+	tag, err := d.pool.Exec(queryCtx, `
+		DELETE FROM proxies
+		WHERE NOT is_active
+		  AND COALESCE(last_seen_at, last_validated_at, created_at) < $1`, before)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (d *DB) GetEligibleFailedProxies(ctx context.Context, windowMinutes, maxAttempts, limit int, excludeIDs []int64) ([]domain.ValidationCandidate, error) {
 	if limit <= 0 {
 		return nil, nil

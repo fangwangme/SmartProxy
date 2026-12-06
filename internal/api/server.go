@@ -54,6 +54,10 @@ type Server struct {
 
 	serverTime     atomic.Pointer[string]
 	serverTimeUnix atomic.Int64
+
+	statsMu         sync.Mutex
+	statsCache      map[string]*statsCacheEntry
+	statsCacheBytes int
 }
 
 // New builds a server. staticDir is .local/dist.

@@ -6,6 +6,7 @@ import type { ChartRow } from '../src/types/api'
 const row = (requests: number): ChartRow => ({
   time: '00:00',
   ts: '2026-09-05T00:00:00+08:00',
+  epochMs: Date.parse('2026-09-05T00:00:00+08:00'),
   bySource: {
     default: {
       successRate: requests === 0 ? null : 100,
@@ -20,6 +21,7 @@ describe('chart X axis across a DST fall-back', () => {
     const slot = (time: string, ts: string): ChartRow => ({
       time,
       ts,
+      epochMs: Date.parse(ts),
       bySource: {},
     })
     const rows = [

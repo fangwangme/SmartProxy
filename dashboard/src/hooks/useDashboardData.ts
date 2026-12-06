@@ -64,6 +64,11 @@ const toChartPoint = (point: TimeseriesPoint): ChartPoint => ({
   successCount: point.success_count,
 })
 
+const slotMillis = (ts: string): number => {
+  const millis = Date.parse(ts)
+  return Number.isNaN(millis) ? 0 : millis
+}
+
 const singleSourceRows = (
   source: string,
   points: TimeseriesPoint[],
@@ -71,13 +76,9 @@ const singleSourceRows = (
   points.map((point) => ({
     time: point.time,
     ts: point.ts,
+    epochMs: slotMillis(point.ts),
     bySource: { [source]: toChartPoint(point) },
   }))
-
-const slotMillis = (row: ChartRow): number => {
-  const millis = Date.parse(row.ts)
-  return Number.isNaN(millis) ? 0 : millis
-}
 
 export const mergedRows = (sources: OverviewSource[]): ChartRow[] => {
   const byTime = new Map<string, ChartRow>()
@@ -86,13 +87,18 @@ export const mergedRows = (sources: OverviewSource[]): ChartRow[] => {
       const key = point.ts || point.time
       let row = byTime.get(key)
       if (!row) {
-        row = { time: point.time, ts: point.ts, bySource: {} }
+        row = {
+          time: point.time,
+          ts: point.ts,
+          epochMs: slotMillis(point.ts),
+          bySource: {},
+        }
         byTime.set(key, row)
       }
       row.bySource[item.source] = toChartPoint(point)
     }
   }
-  return [...byTime.values()].sort((a, b) => slotMillis(a) - slotMillis(b))
+  return [...byTime.values()].sort((a, b) => a.epochMs - b.epochMs)
 }
 
 const aggregateDaily = (sources: OverviewSource[]): DailyStats => {
