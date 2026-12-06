@@ -4,6 +4,16 @@
 > dependencies they mention (`src/`, `run.py`, `uv`, `.venv`, Waitress, curl)
 > were removed by the Go rewrite. They are kept as release history.
 
+## 3.4.1 — 2026-12-06 — per-source supports_socks
+
+### Added
+
+- **Per-source SOCKS capability**: `[source_pool] supports_socks` defaults to
+  `true`. A source may set `supports_socks = false` in
+  `[source_pool.<source>]`; its candidate pool, exploration slots and premium
+  entries then exclude `socks4`/`socks5` proxies, while other sources keep
+  them. `/reload-sources` applies the setting without a restart.
+
 ## 3.4.0 — 2026-12-06 — PR #37: Go rewrite, TOML config, and v3.3.8 defect fixes
 
 This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/36).
