@@ -4,6 +4,7 @@ import {
   fetchDailyStats,
   fetchOverview,
   fetchSources,
+  fetchStatus,
   fetchTimeseries,
   isAbortError,
 } from '../api/client'
@@ -63,28 +64,41 @@ const toChartPoint = (point: TimeseriesPoint): ChartPoint => ({
   successCount: point.success_count,
 })
 
+const slotMillis = (ts: string): number => {
+  const millis = Date.parse(ts)
+  return Number.isNaN(millis) ? 0 : millis
+}
+
 const singleSourceRows = (
   source: string,
   points: TimeseriesPoint[],
 ): ChartRow[] =>
   points.map((point) => ({
     time: point.time,
+    ts: point.ts,
+    epochMs: slotMillis(point.ts),
     bySource: { [source]: toChartPoint(point) },
   }))
 
-const mergedRows = (sources: OverviewSource[]): ChartRow[] => {
+export const mergedRows = (sources: OverviewSource[]): ChartRow[] => {
   const byTime = new Map<string, ChartRow>()
   for (const item of sources) {
     for (const point of item.timeseries) {
-      let row = byTime.get(point.time)
+      const key = point.ts || point.time
+      let row = byTime.get(key)
       if (!row) {
-        row = { time: point.time, bySource: {} }
-        byTime.set(point.time, row)
+        row = {
+          time: point.time,
+          ts: point.ts,
+          epochMs: slotMillis(point.ts),
+          bySource: {},
+        }
+        byTime.set(key, row)
       }
       row.bySource[item.source] = toChartPoint(point)
     }
   }
-  return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time))
+  return [...byTime.values()].sort((a, b) => a.epochMs - b.epochMs)
 }
 
 const aggregateDaily = (sources: OverviewSource[]): DailyStats => {
@@ -112,6 +126,7 @@ const aggregateDaily = (sources: OverviewSource[]): DailyStats => {
  */
 export const useDashboardData = () => {
   const [sources, setSources] = useState<string[]>([ALL_SOURCES_OPTION])
+  const [version, setVersion] = useState<string | null>(null)
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null)
   const [loading, setLoading] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -144,7 +159,11 @@ export const useDashboardData = () => {
     sourcesControllerRef.current = controller
 
     try {
-      const data = await fetchSources(controller.signal)
+      const [data, status] = await Promise.all([
+        fetchSources(controller.signal),
+        fetchStatus(controller.signal).catch(() => null),
+      ])
+      if (status) setVersion(status.version)
       const normalized = [
         ...new Set(data.filter((item) => item && item !== ALL_SOURCES_OPTION)),
       ]
@@ -253,6 +272,7 @@ export const useDashboardData = () => {
 
   return {
     sources,
+    version,
     snapshot,
     failedKey,
     loading,

@@ -13,7 +13,12 @@ import {
 import { useTheme } from './hooks/useTheme'
 import type { Interval, TimeWindow } from './types/api'
 import { todayLocal } from './utils/dateUtils'
-import { serverNowMinutes, serverToday } from './utils/serverClock'
+import {
+  currentMinutes,
+  serverNowEpochMs,
+  serverNowMinutes,
+  serverToday,
+} from './utils/serverClock'
 
 const REFRESH_INTERVAL_MS = 30_000
 
@@ -29,6 +34,7 @@ const App = () => {
   const { preference, theme, setPreference } = useTheme()
   const {
     sources,
+    version,
     snapshot,
     failedKey,
     loading,
@@ -180,13 +186,20 @@ const App = () => {
     // clock would misalign the window whenever the two differ. `allRows` is
     // non-empty here only after a response has arrived, which is what learns
     // the server clock in the first place, so it is always known by now.
-    const currentMinutes = serverNowMinutes() ?? 0
-    const startMinutes = Math.max(0, currentMinutes - windowMinutes)
+    const nowEpochMs = serverNowEpochMs()
+    if (nowEpochMs !== null) {
+      const startEpochMs = nowEpochMs - windowMinutes * 60_000
+      return allRows.filter(
+        (row) => row.epochMs >= startEpochMs && row.epochMs <= nowEpochMs,
+      )
+    }
 
+    const nowMinutes = currentMinutes(serverNowMinutes())
+    const startMinutes = Math.max(0, nowMinutes - windowMinutes)
     return allRows.filter((row) => {
       const [h, m] = row.time.split(':').map(Number)
       const rowMinutes = (h ?? 0) * 60 + (m ?? 0)
-      return rowMinutes >= startMinutes && rowMinutes <= currentMinutes
+      return rowMinutes >= startMinutes && rowMinutes <= nowMinutes
     })
   }, [current?.rows, timeWindow, selectedDate, today])
 
@@ -256,6 +269,10 @@ const App = () => {
             failed={current === null && failedKey === queryKey}
           />
         </ErrorBoundary>
+
+        <footer className="mt-6 text-center text-xs text-fg4">
+          SmartProxy{version === null ? '' : ` ${version}`}
+        </footer>
       </div>
     </div>
   )

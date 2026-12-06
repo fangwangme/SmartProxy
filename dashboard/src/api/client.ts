@@ -35,6 +35,14 @@ const getJson = async <T>(
 export const fetchSources = (signal?: AbortSignal): Promise<string[]> =>
   getJson<string[]>('/sources', {}, signal)
 
+export interface ServiceStatus {
+  version: string
+  [key: string]: unknown
+}
+
+export const fetchStatus = (signal?: AbortSignal): Promise<ServiceStatus> =>
+  getJson<ServiceStatus>('/status', {}, signal)
+
 export const fetchDailyStats = (
   source: string,
   date: string,

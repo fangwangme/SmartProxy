@@ -1,63 +1,85 @@
 ## Development Environment
 
-- Python: **3.14**, managed by **uv**. `uv sync --locked` then run tools through `.venv/bin/...`
-- Node.js: `cd dashboard && bun install`, then `bun run build` — the server
-  serves the dashboard from `.local/dist` (git-ignored, per checkout), and `/`
-  answers 404 until that build exists.
+- Go: **1.26+** (`go.mod` is the source of truth). Build from source at the
+  repository root with `go build -o smartproxy ./cmd/smartproxy`.
+- Dashboard: `cd dashboard && bun install`, then `bun run build` — the server
+  serves `.local/dist` (git-ignored, per checkout), and `/` answers 404 until
+  that build exists.
+- PostgreSQL: initialize or upgrade the database in place with
+  `config/database_setup.sql` (idempotent and incremental; the binary never
+  modifies the schema, and only releases marked destructive in `CHANGELOG.md`
+  require a drop and recreate). Scores live in the JSON backup, not in
+  PostgreSQL.
 
-### Creating the Python `.venv`
-
-`.venv/` is git-ignored and **per checkout** — a worktree does not inherit the
-main checkout's environment, and a venv copied or moved between paths breaks
-(its `bin/python` symlink and the script shebangs hardcode the original absolute
-path). Create one in each checkout you work in:
-
-```bash
-uv sync --locked
-```
-
-That reads `pyproject.toml` + `uv.lock` and creates `.venv` on the interpreter
-pinned in `.python-version`, installing uv's own 3.14 build if the machine has
-none. `--locked` makes the command fail if `uv.lock` would need to change.
-
-**Without uv**, the pip path still works:
-
-```bash
-python3.14 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-```
-
-`requirements.txt` is **generated** — it is the fully-pinned pip-compatible
-export of the lockfile, kept only so a machine without uv can install. Never
-hand-edit it. Dependencies are declared in `pyproject.toml`; after changing them
-run:
-
-```bash
-uv lock
-uv export --frozen --no-hashes --no-emit-project -o requirements.txt
-```
-
-Run tools through `.venv/bin/...` (e.g. `.venv/bin/python -m pytest tests/ -q`)
-rather than relying on an activated shell, or on a bare `python3` — that resolves
-to the system interpreter, not the project's, and it is the wrong one.
-
-If an existing `.venv` misbehaves, check whether it is stale before debugging
-anything else — `ls -l .venv/bin/python` pointing at a non-existent interpreter,
-or `head -1 .venv/bin/pytest` showing a path from a different checkout, both mean
-the venv should be deleted and recreated with the commands above.
+Run `./smartproxy <command>` from the repository root; the binary locates the
+checkout by walking up from its own path or the working directory (override
+with `SMARTPROXY_ROOT`).
 
 ## Testing
 
 ```bash
-.venv/bin/python -m pytest tests/ -q
+go test -race -count=1 ./...
 ```
 
-Tests construct `ProxyManager` from a **real `.ini` file** written to a temp
-directory (see `write_config_file` in `tests/test_smart_proxy.py`). Do not patch
-`configparser.ConfigParser.read` to inject config: `read()`'s return value is
-never used by configparser, so the patch leaves `manager.config` empty and every
-setting silently falls back to its hardcoded default — the test then passes
-without ever exercising the configured value.
+Tests that need PostgreSQL use the `integration` build tag and
+`SMARTPROXY_TEST_DSN`:
+
+```bash
+SMARTPROXY_TEST_DSN="..." go test -race -count=1 -tags=integration ./...
+```
+
+Configuration tests load real `.toml` files written to a temp
+directory; do not build a config by hand, or a key that is not actually parsed
+silently falls back to its default.
+
+Dashboard checks:
+
+```bash
+cd dashboard && bun run test && bun run typecheck && bun run lint && bun run build
+```
+
+## Test Environment
+
+A run from a worktree is the test version (`docs/specs/service-runtime.md`
+section 12). It never connects to the production database and never uses the
+main checkout's `.local/` data; it is told apart by its project root's `.git`
+being a file (a worktree) rather than a directory.
+
+- **Marker.** The test version prints its version with a ` (test)` suffix in
+  `version`, `/health`, `/api/status` and the dashboard footer. The version
+  source is unchanged.
+- **Port.** Serve on `6999`. Never bind `6942`: the production service owns it.
+- **PostgreSQL.** A throwaway cluster inside the worktree, listening only on a
+  Unix socket, so it cannot collide with any other instance:
+
+  ```bash
+  W="$(pwd)"   # the worktree root
+  mkdir -p "$W/.local/pg/run"
+  initdb -D "$W/.local/pg/data" -U smartproxy_test --auth=trust
+  pg_ctl -D "$W/.local/pg/data" -l "$W/.local/pg/postgres.log" \
+    -o "-k $W/.local/pg/run -p 55432 -c listen_addresses=''" start
+  createdb -h "$W/.local/pg/run" -p 55432 -U smartproxy_test smartproxy_test
+  psql -h "$W/.local/pg/run" -p 55432 -U smartproxy_test -d smartproxy_test \
+    -f config/database_setup.sql
+  ```
+
+  Stop it with `pg_ctl -D "$W/.local/pg/data" stop`. `database_setup.sql` is
+  idempotent; to reset the data, drop and recreate the database explicitly.
+  Integration tests read the connection from
+  `SMARTPROXY_TEST_DSN`, e.g.
+  `host=$W/.local/pg/run port=55432 user=smartproxy_test dbname=smartproxy_test`.
+- **Config.** `.local/config.test.toml`, copied from `config/config.example.toml`
+  with `[server] port = 6999`, the `[database]` table pointing at the socket
+  above, `[logging] log_dir = "./.local/logs"` and
+  `[backup] stats_backup_path = "./.local/data/proxy_stats_backup.json"`. Start
+  with `./smartproxy serve --config .local/config.test.toml`.
+- **Guard.** At startup the test version resolves the main checkout's
+  `config/config.toml` and exits with an error when its own database target
+  (host, port, database name) matches it. If the main checkout still has only
+  `config/config.ini`, a worktree run is refused until that file is migrated.
+- **Data.** Fixtures use synthetic TEST-NET addresses (`192.0.2.0/24`,
+  `198.51.100.0/24`, `203.0.113.0/24`). Realistic data comes only from a
+  sanitized export the owner places in `.local/data/` by hand.
 
 ## Workflow
 
@@ -68,9 +90,11 @@ that has shipped so far came in through a pull request.
   `fix/13-pool-quality-fixes`, `feat/15-dashboard-ui-overhaul`. Categories in
   use: `feat`, `fix`, `perf`, `chore`, `docs`.
 - Work in a git worktree under `.worktrees/<branch-name>`, not by switching
-  branches in the main checkout. Each worktree needs its own `.venv`
-  (`uv sync --locked`), its own `dashboard/node_modules` (`bun install`) and
-  its own dashboard build (`bun run build`) — see the Development Environment section above.
+  branches in the main checkout. Each worktree needs its own
+  `dashboard/node_modules` (`bun install`), its own dashboard build
+  (`bun run build`) and its own `./smartproxy`
+  (`go build -o smartproxy ./cmd/smartproxy`) — see the Development Environment
+  section above.
 - Open a pull request against `main` with `Closes #<issue>` in the body, and
   record the verification you actually ran.
 - Merging, tagging, and releasing are manual gates. Do not merge your own PR,

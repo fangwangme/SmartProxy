@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import {
   CartesianGrid,
   Line,
@@ -11,70 +11,10 @@ import {
 
 import { GRUVBOX, seriesColor, type ResolvedTheme } from '../theme/gruvbox'
 import type { ChartRow } from '../types/api'
-
-/**
- * Dynamically computes XAxis tick labels matching data points based on the
- * visible time range.
- */
-const computeTicks = (rows: ChartRow[]): string[] => {
-  if (rows.length === 0) return []
-  const firstTime = rows[0]?.time
-  const lastTime = rows[rows.length - 1]?.time
-  if (!firstTime || !lastTime) return []
-
-  const [h1, m1] = firstTime.split(':').map(Number)
-  const [h2, m2] = lastTime.split(':').map(Number)
-  const firstMin = (h1 ?? 0) * 60 + (m1 ?? 0)
-  const lastMin = (h2 ?? 0) * 60 + (m2 ?? 0)
-  const duration = lastMin - firstMin
-
-  let rowInterval = 60
-  if (rows.length > 1) {
-    const [hNext, mNext] = (rows[1]?.time ?? '').split(':').map(Number)
-    const nextMin = (hNext ?? 0) * 60 + (mNext ?? 0)
-    if (nextMin > firstMin) {
-      rowInterval = nextMin - firstMin
-    }
-  }
-
-  let stepMinutes: number
-  if (duration <= 75) {
-    // ~1h window: tick every 10m (or 15m if interval is 15m)
-    stepMinutes = rowInterval === 15 ? 15 : 10
-  } else if (duration <= 150) {
-    // ~2h window: tick every 15m or 30m
-    stepMinutes = rowInterval >= 30 ? 30 : (rowInterval === 15 ? 30 : 15)
-  } else if (duration <= 360) {
-    // ~5h window: tick every 30m or 60m
-    stepMinutes = rowInterval >= 60 ? 60 : 30
-  } else {
-    // Full day (24h): tick every 2h
-    stepMinutes = 120
-  }
-
-  const ticks: string[] = []
-  for (const row of rows) {
-    const [h, m] = row.time.split(':').map(Number)
-    const totalMin = (h ?? 0) * 60 + (m ?? 0)
-    if (totalMin % stepMinutes === 0) {
-      ticks.push(row.time)
-    }
-  }
-
-  // Fallback: if no rows fell on exact stepMinutes boundaries, take evenly spaced rows
-  if (ticks.length === 0) {
-    const count = Math.min(rows.length, 6)
-    const stride = Math.max(1, Math.floor(rows.length / count))
-    for (let i = 0; i < rows.length; i += stride) {
-      const t = rows[i]?.time
-      if (t) ticks.push(t)
-    }
-  }
-
-  return ticks
-}
+import { computeTicks, hasTraffic } from '../utils/chartData'
 
 const VOLUME_DASH = '5 4'
+const CHART_MARGIN = { top: 4, right: 4, left: -8, bottom: 0 }
 
 interface TooltipPayloadEntry {
   payload?: ChartRow
@@ -104,7 +44,7 @@ const ChartTooltip = ({
 
   return (
     <div className="rounded-md border border-bg3 bg-bg0h px-3 py-2 text-xs">
-      <p className="font-medium text-fg2">{String(label ?? row.time)}</p>
+      <p className="font-medium text-fg2">{row.time || String(label ?? '')}</p>
       {entries.length === 0 ? (
         <p className="mt-1 text-fg4">No traffic</p>
       ) : (
@@ -228,14 +168,43 @@ const Charts = ({
   }, [chartSources, palette])
 
   const ticks = useMemo(() => computeTicks(rows), [rows])
+  const timeByTS = useMemo(
+    () => new Map(rows.map((row) => [row.ts, row.time])),
+    [rows],
+  )
+  const tickFormatter = useMemo(
+    () => (value: string) => timeByTS.get(value) ?? value,
+    [timeByTS],
+  )
+  const axis = useMemo(
+    () => ({
+      stroke: palette.bg3,
+      tick: { fill: palette.fg4, fontSize: 11 },
+      tickLine: false,
+    }),
+    [palette],
+  )
+  const cursor = useMemo(() => ({ stroke: palette.bg4 }), [palette])
+  const volumeDomain = useMemo<[number, (max: number) => number]>(
+    () => [0, (max: number) => Math.max(1, Math.ceil(max * 2.2))],
+    [],
+  )
 
-  const hasData = rows.length > 0 && chartSources.length > 0
+  const dataKeys = useMemo(
+    () =>
+      chartSources.map((source) => ({
+        volume: (row: ChartRow) => row.bySource[source]?.totalRequests ?? 0,
+        rate: (row: ChartRow) => row.bySource[source]?.successRate ?? null,
+      })),
+    [chartSources],
+  )
 
-  const axis = {
-    stroke: palette.bg3,
-    tick: { fill: palette.fg4, fontSize: 11 },
-    tickLine: false,
-  }
+  const tooltip = useMemo(
+    () => <ChartTooltip chartSources={chartSources} colors={colors} />,
+    [chartSources, colors],
+  )
+
+  const hasData = useMemo(() => hasTraffic(rows), [rows])
 
   return (
     <section className="rounded-card border border-bg3 bg-bg1 px-3 pb-3 pt-2.5">
@@ -264,10 +233,15 @@ const Charts = ({
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={rows}
-              margin={{ top: 4, right: 4, left: -8, bottom: 0 }}
+              margin={CHART_MARGIN}
             >
               <CartesianGrid strokeDasharray="3 3" stroke={palette.bg2} />
-              <XAxis dataKey="time" ticks={ticks} {...axis} />
+              <XAxis
+                dataKey="ts"
+                ticks={ticks}
+                tickFormatter={tickFormatter}
+                {...axis}
+              />
               <YAxis
                 yAxisId="rate"
                 domain={[0, 100]}
@@ -282,26 +256,19 @@ const Charts = ({
                 width={48}
                 // Head-room multiplier: volume stays a low band under the
                 // success-rate lines instead of sweeping the full height.
-                domain={[0, (max: number) => Math.max(1, Math.ceil(max * 2.2))]}
+                domain={volumeDomain}
                 {...axis}
               />
-              <Tooltip
-                cursor={{ stroke: palette.bg4 }}
-                content={
-                  <ChartTooltip chartSources={chartSources} colors={colors} />
-                }
-              />
+              <Tooltip cursor={cursor} content={tooltip} />
 
               {/* Volume first so the success-rate strokes paint on top. */}
-              {chartSources.map((source) => (
+              {chartSources.map((source, index) => (
                 <Line
                   key={`${source}-volume`}
                   yAxisId="volume"
                   type="linear"
                   name={`${source} requests`}
-                  dataKey={(row: ChartRow) =>
-                    row.bySource[source]?.totalRequests ?? 0
-                  }
+                  dataKey={dataKeys[index]?.volume}
                   stroke={colors[source]}
                   strokeWidth={1.25}
                   strokeDasharray={VOLUME_DASH}
@@ -311,15 +278,13 @@ const Charts = ({
                   isAnimationActive={false}
                 />
               ))}
-              {chartSources.map((source) => (
+              {chartSources.map((source, index) => (
                 <Line
                   key={`${source}-rate`}
                   yAxisId="rate"
                   type="linear"
                   name={source}
-                  dataKey={(row: ChartRow) =>
-                    row.bySource[source]?.successRate ?? null
-                  }
+                  dataKey={dataKeys[index]?.rate}
                   stroke={colors[source]}
                   strokeWidth={1.75}
                   dot={false}
@@ -340,4 +305,4 @@ const Charts = ({
   )
 }
 
-export default Charts
+export default memo(Charts)

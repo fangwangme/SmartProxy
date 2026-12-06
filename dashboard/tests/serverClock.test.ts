@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
 import {
+  currentMinutes,
   recordServerTime,
   resetServerClockForTest,
   serverNowMinutes,
@@ -29,5 +30,16 @@ describe('server clock', () => {
     now += 2 * 60_000
     expect(serverToday()).toBe('2026-09-05')
     expect(serverNowMinutes()).toBe(1)
+  })
+})
+
+describe('clock fallback', () => {
+  test('uses the viewer clock when no server time was recorded', () => {
+    const local = new Date(2026, 8, 5, 13, 45)
+    expect(currentMinutes(null, local)).toBe(13 * 60 + 45)
+  })
+
+  test('uses the server minute-of-day when known', () => {
+    expect(currentMinutes(0)).toBe(0)
   })
 })

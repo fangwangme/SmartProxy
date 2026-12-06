@@ -1,0 +1,703 @@
+{
+  "scoring_version": 2,
+  "timestamp": "2025-12-06T05:46:40+00:00",
+  "source_stats": {
+    "source1": {
+      "http://192.0.2.10:8080": {
+        "score": 5.0,
+        "quality_slow": 0.05,
+        "quality_fast": 0.05,
+        "quality_updated_ts": null,
+        "success_count": 0,
+        "failure_count": 0,
+        "recent_results": [],
+        "avg_latency_ms": null,
+        "last_feedback_ts": null,
+        "handout_count": 0,
+        "last_handed_out_ts": null,
+        "inflight": []
+      },
+      "http://192.0.2.11:8080": {
+        "score": 40.0,
+        "quality_slow": 0.4,
+        "quality_fast": 0.4,
+        "quality_updated_ts": 1764999400.0,
+        "success_count": 3,
+        "failure_count": 2,
+        "recent_results": [
+          [
+            1764996400.0,
+            true,
+            120
+          ],
+          [
+            1764997000.0,
+            true,
+            95
+          ],
+          [
+            1764997600.0,
+            false,
+            null
+          ],
+          [
+            1764998200.0,
+            true,
+            210
+          ],
+          [
+            1764999400.0,
+            false,
+            5000
+          ]
+        ],
+        "avg_latency_ms": 141.0,
+        "last_feedback_ts": 1764999400.0,
+        "handout_count": 7,
+        "last_handed_out_ts": 1764999880.0,
+        "inflight": []
+      },
+      "http://192.0.2.12:8080": {
+        "score": 1.2,
+        "quality_slow": 0.02,
+        "quality_fast": 0.03,
+        "quality_updated_ts": 1764999460.0,
+        "success_count": 0,
+        "failure_count": 10,
+        "recent_results": [
+          [
+            1765000000.0,
+            false,
+            null
+          ],
+          [
+            1764999940.0,
+            false,
+            null
+          ],
+          [
+            1764999880.0,
+            false,
+            null
+          ],
+          [
+            1764999820.0,
+            false,
+            null
+          ],
+          [
+            1764999760.0,
+            false,
+            null
+          ],
+          [
+            1764999700.0,
+            false,
+            null
+          ],
+          [
+            1764999640.0,
+            false,
+            null
+          ],
+          [
+            1764999580.0,
+            false,
+            null
+          ],
+          [
+            1764999520.0,
+            false,
+            null
+          ],
+          [
+            1764999460.0,
+            false,
+            null
+          ]
+        ],
+        "avg_latency_ms": null,
+        "last_feedback_ts": 1764999940.0,
+        "handout_count": 12,
+        "last_handed_out_ts": 1764999940.0,
+        "inflight": []
+      },
+      "http://198.51.100.20:3128": {
+        "score": 42.5,
+        "quality_slow": 0.5,
+        "quality_fast": 0.425,
+        "quality_updated_ts": 1764999950.0,
+        "success_count": 66,
+        "failure_count": 34,
+        "recent_results": [
+          [
+            1764994600.0,
+            false,
+            null
+          ],
+          [
+            1764994650.0,
+            true,
+            51
+          ],
+          [
+            1764994700.0,
+            true,
+            52
+          ],
+          [
+            1764994750.0,
+            false,
+            53
+          ],
+          [
+            1764994800.0,
+            true,
+            54
+          ],
+          [
+            1764994850.0,
+            true,
+            55
+          ],
+          [
+            1764994900.0,
+            false,
+            56
+          ],
+          [
+            1764994950.0,
+            true,
+            null
+          ],
+          [
+            1764995000.0,
+            true,
+            58
+          ],
+          [
+            1764995050.0,
+            false,
+            59
+          ],
+          [
+            1764995100.0,
+            true,
+            60
+          ],
+          [
+            1764995150.0,
+            true,
+            61
+          ],
+          [
+            1764995200.0,
+            false,
+            62
+          ],
+          [
+            1764995250.0,
+            true,
+            63
+          ],
+          [
+            1764995300.0,
+            true,
+            null
+          ],
+          [
+            1764995350.0,
+            false,
+            65
+          ],
+          [
+            1764995400.0,
+            true,
+            66
+          ],
+          [
+            1764995450.0,
+            true,
+            67
+          ],
+          [
+            1764995500.0,
+            false,
+            68
+          ],
+          [
+            1764995550.0,
+            true,
+            69
+          ],
+          [
+            1764995600.0,
+            true,
+            70
+          ],
+          [
+            1764995650.0,
+            false,
+            null
+          ],
+          [
+            1764995700.0,
+            true,
+            72
+          ],
+          [
+            1764995750.0,
+            true,
+            73
+          ],
+          [
+            1764995800.0,
+            false,
+            74
+          ],
+          [
+            1764995850.0,
+            true,
+            75
+          ],
+          [
+            1764995900.0,
+            true,
+            76
+          ],
+          [
+            1764995950.0,
+            false,
+            77
+          ],
+          [
+            1764996000.0,
+            true,
+            null
+          ],
+          [
+            1764996050.0,
+            true,
+            79
+          ],
+          [
+            1764996100.0,
+            false,
+            80
+          ],
+          [
+            1764996150.0,
+            true,
+            81
+          ],
+          [
+            1764996200.0,
+            true,
+            82
+          ],
+          [
+            1764996250.0,
+            false,
+            83
+          ],
+          [
+            1764996300.0,
+            true,
+            84
+          ],
+          [
+            1764996350.0,
+            true,
+            null
+          ],
+          [
+            1764996400.0,
+            false,
+            86
+          ],
+          [
+            1764996450.0,
+            true,
+            87
+          ],
+          [
+            1764996500.0,
+            true,
+            88
+          ],
+          [
+            1764996550.0,
+            false,
+            89
+          ],
+          [
+            1764996600.0,
+            true,
+            90
+          ],
+          [
+            1764996650.0,
+            true,
+            91
+          ],
+          [
+            1764996700.0,
+            false,
+            null
+          ],
+          [
+            1764996750.0,
+            true,
+            93
+          ],
+          [
+            1764996800.0,
+            true,
+            94
+          ],
+          [
+            1764996850.0,
+            false,
+            95
+          ],
+          [
+            1764996900.0,
+            true,
+            96
+          ],
+          [
+            1764996950.0,
+            true,
+            97
+          ],
+          [
+            1764997000.0,
+            false,
+            98
+          ],
+          [
+            1764997050.0,
+            true,
+            null
+          ],
+          [
+            1764997100.0,
+            true,
+            100
+          ],
+          [
+            1764997150.0,
+            false,
+            101
+          ],
+          [
+            1764997200.0,
+            true,
+            102
+          ],
+          [
+            1764997250.0,
+            true,
+            103
+          ],
+          [
+            1764997300.0,
+            false,
+            104
+          ],
+          [
+            1764997350.0,
+            true,
+            105
+          ],
+          [
+            1764997400.0,
+            true,
+            null
+          ],
+          [
+            1764997450.0,
+            false,
+            107
+          ],
+          [
+            1764997500.0,
+            true,
+            108
+          ],
+          [
+            1764997550.0,
+            true,
+            109
+          ],
+          [
+            1764997600.0,
+            false,
+            110
+          ],
+          [
+            1764997650.0,
+            true,
+            111
+          ],
+          [
+            1764997700.0,
+            true,
+            112
+          ],
+          [
+            1764997750.0,
+            false,
+            null
+          ],
+          [
+            1764997800.0,
+            true,
+            114
+          ],
+          [
+            1764997850.0,
+            true,
+            115
+          ],
+          [
+            1764997900.0,
+            false,
+            116
+          ],
+          [
+            1764997950.0,
+            true,
+            117
+          ],
+          [
+            1764998000.0,
+            true,
+            118
+          ],
+          [
+            1764998050.0,
+            false,
+            119
+          ],
+          [
+            1764998100.0,
+            true,
+            null
+          ],
+          [
+            1764998150.0,
+            true,
+            121
+          ],
+          [
+            1764998200.0,
+            false,
+            122
+          ],
+          [
+            1764998250.0,
+            true,
+            123
+          ],
+          [
+            1764998300.0,
+            true,
+            124
+          ],
+          [
+            1764998350.0,
+            false,
+            125
+          ],
+          [
+            1764998400.0,
+            true,
+            126
+          ],
+          [
+            1764998450.0,
+            true,
+            null
+          ],
+          [
+            1764998500.0,
+            false,
+            128
+          ],
+          [
+            1764998550.0,
+            true,
+            129
+          ],
+          [
+            1764998600.0,
+            true,
+            130
+          ],
+          [
+            1764998650.0,
+            false,
+            131
+          ],
+          [
+            1764998700.0,
+            true,
+            132
+          ],
+          [
+            1764998750.0,
+            true,
+            133
+          ],
+          [
+            1764998800.0,
+            false,
+            null
+          ],
+          [
+            1764998850.0,
+            true,
+            135
+          ],
+          [
+            1764998900.0,
+            true,
+            136
+          ],
+          [
+            1764998950.0,
+            false,
+            137
+          ],
+          [
+            1764999000.0,
+            true,
+            138
+          ],
+          [
+            1764999050.0,
+            true,
+            139
+          ],
+          [
+            1764999100.0,
+            false,
+            140
+          ],
+          [
+            1764999150.0,
+            true,
+            null
+          ],
+          [
+            1764999200.0,
+            true,
+            142
+          ],
+          [
+            1764999250.0,
+            false,
+            143
+          ],
+          [
+            1764999300.0,
+            true,
+            144
+          ],
+          [
+            1764999350.0,
+            true,
+            145
+          ],
+          [
+            1764999400.0,
+            false,
+            146
+          ],
+          [
+            1764999450.0,
+            true,
+            147
+          ],
+          [
+            1764999500.0,
+            true,
+            null
+          ],
+          [
+            1764999550.0,
+            false,
+            149
+          ]
+        ],
+        "avg_latency_ms": 88.5,
+        "last_feedback_ts": 1764999950.0,
+        "handout_count": 140,
+        "last_handed_out_ts": 1764999970.0,
+        "inflight": []
+      },
+      "socks5://203.0.113.30:1080": {
+        "score": 88.0,
+        "quality_slow": 0.88,
+        "quality_fast": 0.9,
+        "quality_updated_ts": 1764740800.0,
+        "success_count": 40,
+        "failure_count": 2,
+        "recent_results": [],
+        "avg_latency_ms": 320.0,
+        "last_feedback_ts": 1764740800.0,
+        "handout_count": 42,
+        "last_handed_out_ts": 1764740800.0,
+        "inflight": []
+      }
+    },
+    "source2": {
+      "http://192.0.2.11:8080": {
+        "score": 5.0,
+        "quality_slow": 0.05,
+        "quality_fast": 0.05,
+        "quality_updated_ts": 1764999100.0,
+        "success_count": 1,
+        "failure_count": 1,
+        "recent_results": [
+          [
+            1764998200.0,
+            true,
+            100
+          ],
+          [
+            1764999100.0,
+            false,
+            null
+          ]
+        ],
+        "avg_latency_ms": null,
+        "last_feedback_ts": 1764999100.0,
+        "handout_count": 2,
+        "last_handed_out_ts": 1764999100.0,
+        "inflight": []
+      },
+      "https://203.0.113.44:443": {
+        "score": 16.400000000000002,
+        "quality_slow": 0.164,
+        "quality_fast": 0.164,
+        "quality_updated_ts": 1764999880.0,
+        "success_count": 1,
+        "failure_count": 0,
+        "recent_results": [
+          [
+            1764999880.0,
+            true,
+            0
+          ]
+        ],
+        "avg_latency_ms": 0.0,
+        "last_feedback_ts": 1764999880.0,
+        "handout_count": 1,
+        "last_handed_out_ts": 1764999880.0,
+        "inflight": []
+      }
+    }
+  }
+}

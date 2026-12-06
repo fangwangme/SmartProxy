@@ -1,8 +1,12 @@
 # Proxy Quality: Online Reliability and Candidate Pool Selection
 
 This spec defines the scoring contract from issue #23 and the routing contract
-that replaced its selection boundaries in issue #27. Implementation:
-`src/core/proxy_manager.py`.
+that replaced its selection boundaries in issue #27, as revised by the Go
+rewrite in issue #36. It describes behaviour, not code: function and package
+names are deliberately absent so the text survives refactoring. The service
+runtime around it - HTTP surface, scheduler, shutdown, CLI, logging, and the
+compatibility matrix against v3.3.8 - is
+[service-runtime.md](service-runtime.md).
 
 **The governing rule.** Learning decides *which* proxy is served, never
 *whether* one is served. No threshold sits anywhere on the routing path, and no
@@ -27,18 +31,57 @@ back of its validation queue; a batch whose results were withheld because
 nothing in it passed left the same oldest rows at the head of the queue for
 every following cycle, and left dead proxies marked alive.
 
-The cost of that honesty is an unreachable validation target. Every proxy it
-checked while down is recorded as failed, and a failed proxy is checked again
-only when the oldest-first failed-proxy queue comes round to it - a full pass
-over every inactive row, which on a table of mostly dead rows takes hours.
-Until then those proxies lose their `is_active` signal, and
-`/get-premium-proxy`, which requires it, has fewer or none to offer. Supply is
-not affected: serving never depends on `is_active`, and proxies with good
-feedback records stay in the candidate set however they were last validated
-(4.1). The per-target health verdict
-(`validation_target_min_samples`) is kept as a diagnostic for the log and
-`/ready`. A task that ends without a verdict - cancelled, or broken in a way
-the per-proxy handlers did not anticipate - is not recorded at all.
+### Re-validation schedule
+
+What a check *records* and when a proxy is *checked again* are separate
+decisions. The record is always the measurement. The schedule is a policy:
+
+- A proxy that passes clears its failure streak and returns to the ordinary
+  revalidation cadence of the live set (`validation_window_minutes`).
+- A proxy that fails increments `consecutive_failures` and is not checked again
+  before `next_validate_after`, which grows exponentially with the streak from
+  a 30-minute base up to `failed_backoff_max_hours` (default 24; 0 disables the
+  backoff). A dead proxy keeps coming round, ever more rarely, so one that
+  recovers is rediscovered; a daily cleanup removes only inactive rows that
+  have been neither seen in a fetched list nor validated for 30 days.
+- **The schedule does not move while the validation targets are unhealthy.**
+  When a batch's per-target health verdict (`validation_target_min_samples`)
+  says the target quorum itself is failing, the batch's failures are still
+  recorded as failures - `is_active = false`, timestamp, attempt - but neither
+  `consecutive_failures` nor `next_validate_after` advances. A target outage is
+  not evidence about any proxy, and without this rule every live proxy would
+  be pushed hours down the queue by an outage that lasted minutes.
+- **Reappearing in a fetched list raises priority, never resets evidence.** A
+  fetch that finds an existing row stamps its `last_seen_at`, at most once an
+  hour per row so a three-minute fetch cycle does not rewrite the table. Among
+  failed proxies whose backoff has expired, the most recently seen are checked
+  first. Being republished by a free list does not prove a proxy works, so it
+  clears neither the failure streak nor the backoff.
+
+The unhealthy-target rule keeps the cost of honest recording bounded: proxies
+checked during a target outage lose their `is_active` signal until their next
+check, and `/get-premium-proxy`, which requires it, may have fewer to offer
+meanwhile. Supply is not affected: serving never depends on `is_active`, and
+proxies with good feedback records stay in the candidate set however they were
+last validated (4.1). The per-target health verdict is also reported in the
+log and `/ready`. A task that ends without a verdict - cancelled, or broken in
+a way the per-proxy handlers did not anticipate - is not recorded at all.
+
+A batch commits its results in chunks as they complete rather than once at the
+end, so routing sees new verdicts without waiting for the slowest proxy. Each
+chunk is idempotent: re-applying a chunk whose commit outcome was uncertain
+must not advance a counter or a backoff a second time.
+
+### Targets
+
+The default validation target is HTTPS, so a check exercises the `CONNECT`
+tunnel that real HTTPS scraping depends on; many free HTTP proxies forward
+plain HTTP and refuse `CONNECT`. Through a tunnel a proxy cannot inject
+forwarding headers, so anonymity is no longer measured: `anonymity_level` is
+left empty. Whether HTTPS suits the free-proxy population is checked by hand
+after cutover; switching back to an HTTP target is a configuration change, and
+each batch logs its pass rate and failure kinds per target so the comparison
+can be read from the log.
 
 A batch reads its validation config once, when it starts: targets, success
 threshold, timeout and concurrency. A reload that lands mid-batch applies from
@@ -123,10 +166,12 @@ Before applying a new event and during pool sync, both estimators decay toward
 `p0` using `reliability_decay_half_life_hours`. Aging cannot reverse the sign
 of evidence: old good and bad state both converge on the initial score.
 
-`recent_results` is retained as bounded raw replay data. It is not a separate
-sliding-window scorer. It is normalized once on the way in - at the API
-boundary, by `restore_stats()`, and by `_migrate_legacy_stat()` - and appended
-in timestamp order. A record with lifetime counters but neither estimators nor
+`recent_results` is retained as bounded raw replay data
+(`reliability_recent_results_limit`, default 100). It is not a separate
+sliding-window scorer. It is normalized once on the way in - at the feedback
+API boundary and when a backup is restored - and appended in timestamp order.
+Storage grows with the results actually received; a proxy with no feedback
+holds none. A record with lifetime counters but neither estimators nor
 `recent_results` starts at `p0`: counters carry no order, so they cannot say
 which outcomes are recent. The counters are kept, and the proxy earns its score
 on fresh evidence while remaining servable throughout.
@@ -190,14 +235,12 @@ died hold the pool.
 
 ### 4.1 What the router can see
 
-`get_active_proxies()` answers `is_active = true` only, so the routing layer
+The live-set query answers `is_active = true` only, so the routing layer
 cannot see a never-validated proxy through it - which on a cold start is the
 entire population. The reserve supplies the rest, in two bounded parts held in
-memory as `reserve_proxies`, so the pool refresh stays lock-only and never
-waits on the database:
+memory, so the pool refresh stays in memory and never waits on the database:
 
-1. **The first page of the table in fallback order**: `get_reserve_proxies()`,
-   never-validated rows first - an unmeasured proxy is a better guess than one
+1. **The first page of the table in fallback order**: never-validated rows first - an unmeasured proxy is a better guess than one
    that has already failed a check - then by the stalest last check,
    as many rows as the largest effective `candidate_pool_size` across
    sources, so the widest pool can fill. `idx_proxies_reserve_pool` matches that
@@ -207,7 +250,7 @@ waits on the database:
    the best-scored records carrying feedback as that source's own
    `candidate_pool_size`, among those that neither
    the live set nor that page covers, checked against the table in one
-   bounded lookup (`get_existing_proxies()`). A failed check stamps a row
+   bounded lookup. A failed check stamps a row
    newest, which pushes it off the first page; without this part a proxy real
    traffic keeps succeeding on lost its ranking - and all of its traffic - the
    moment it missed one check. No record below that many better ones can win a
@@ -228,13 +271,14 @@ the validator later makes of them. Two paths publish it:
 | pool sync | the ordinary case, alongside the active query; every completed validation cycle ends in one |
 | a fetch that committed rows | "serves from the first fetch onward" means the fetch, not the validation cycle that may follow minutes later |
 
-The fetch path goes through `_publish_reserve_pool()`, which republishes the
-reserve and rebuilds but never reads or rewrites `active_proxies`. Each
-source's rows are committed and published as soon as its own fetch returns; a
-source that spends its whole curl retry budget holds back only itself.
+The fetch path republishes the reserve and rebuilds the pools but never reads
+or rewrites the live set. Each source's rows are committed and published as
+soon as its own fetch returns; a source that spends its whole retry budget
+holds back only itself.
 
 Reserve proxies keep their records under the stats cap exactly as live ones do:
-`_truncate_stats_pool()` exempts the whole servable set, live and reserve. The
+truncating a source's stats to `stats_pool_max_multiplier` exempts the whole
+servable set, live and reserve. The
 pool re-seeds a blank stat for any member that lacks one, so evicting a reserve
 proxy that is still being served would launder its failure history.
 
@@ -260,23 +304,64 @@ It is a rotation, not a gate:
   spends every slot on the rotation - degraded quality, never degraded
   availability.
 
+**A small pool keeps its rotation.** When fewer proxies are visible than
+`candidate_pool_size`, the exploration share is kept proportional instead of
+collapsing to zero, which is what v3.3.8 did: it cut the ranked list at
+`candidate_pool_size - exploration_slots`, so with 11 visible proxies, a pool
+of 300 and 30 exploration slots all 11 were ranked and none rotated, and a
+newcomer at the prior almost never won a softmax draw. With `visible` proxies,
+`cap = min(visible, candidate_pool_size)`:
+
+| Case | Exploration slots |
+| --- | --- |
+| `exploration_slots = 0`, or `cap = 0` | 0 |
+| `exploration_slots >= candidate_pool_size` | `cap` (every slot rotates) |
+| `visible <= candidate_pool_size` | `round(cap * exploration_slots / candidate_pool_size)`, at least 1 when `cap >= 2`, at most `cap - 1` |
+| otherwise | `exploration_slots` |
+
+The ranked slots are `cap` minus the exploration slots. A full pool is
+unchanged from v3.3.8 (1000 visible, pool 300, exploration 30: 270 ranked, 30
+rotating); 11 visible gives 10 ranked and 1 rotating; a single proxy is ranked
+and served. The exploration share of handouts is the exploration slots over
+`cap`, so a small pool rotates in the same proportion as a full one.
+
 ### 4.3 What is not on the routing path
 
 Attempt history and per-proxy concurrency may be tie-breaks or weights when
 filling the pool. Neither may remove a proxy from it.
 
-- **Leases** (`inflight`, bounded by `proxy_inflight_timeout_seconds`) are
-  bookkeeping. Their only consumer is `process_feedback`, which reads the count
+- **Leases** (one per handout, bounded by `proxy_inflight_timeout_seconds`)
+  are bookkeeping. Their only consumer is feedback processing, which uses them
   to tell a first report from a duplicate or a late one. Selection never looks
   at one, so a burst against a one-proxy pool keeps being served by that proxy.
   A lease is runtime state and is not persisted: it cannot outlive the process
   that granted it, so restoring one would only manufacture a phantom.
-  Expired leases are reclaimed where the list grows - `_grant_lease()` drops
-  the expired prefix before appending - and again in the sync's pass over every
-  stat, which is what reaches proxies that stopped being handed out entirely.
+  Expired leases are reclaimed where the queue grows - granting a lease drops
+  the expired prefix first - and again in the sync's pass over every stat,
+  which is what reaches proxies that stopped being handed out entirely.
   Feedback alone is not enough: a client that takes proxies and never reports
-  is precisely the case that sends none, and the list is deep-copied and
-  serialised by every backup.
+  is precisely the case that sends none.
+  **Aging a stat is not restoring it.** The sync's pass ages every estimator
+  toward the prior; it never runs backup-restore normalization on a live stat
+  and never clears an unexpired lease. v3.3.8 sent every never-scored stat
+  through the restore path on each sync, which emptied the leases of every
+  newcomer handed out since the last sync and booked its first report as
+  unmatched.
+- **Every handout carries a `handout_id`**, and a report may echo it. An echoed
+  id closes exactly that lease, wherever it sits in the queue, and is
+  remembered so a repeated report is answered as a duplicate and scored once.
+  The memory is bounded in time and size, so deduplication is best effort: an
+  id evicted before its time is counted, and a report whose id is unknown is
+  scored as unmatched. A report whose `source` or `proxy` disagrees with the
+  handout its id names is refused and scores nothing. A report without an id
+  closes the oldest unexpired lease of that proxy in that source, as before.
+  The wire contract is [service-runtime.md](service-runtime.md).
+- **Unmatched is counted wherever there is no lease to close**: no unexpired
+  lease for that proxy in that source, an unknown proxy, a source the proxy is
+  not tracked in, or an unknown id - for scored and unscored statuses alike.
+  v3.3.8 skipped the count whenever the reported proxy had no stat in the
+  reported source, so a wrong source - the most likely client mistake - never
+  appeared in `smartproxy_feedback_unmatched_total`.
 - **Weighting inside the pool decides how often, not whether.** The ranked
   slots are drawn by `selection_strategy` (softmax by default); the
   exploration slots get `exploration_slots / candidate_pool_size` of handouts,
@@ -369,14 +454,31 @@ Activation requires:
    it; and
 3. the configured minimum number of distinct proxies in that failure window.
 
-Tentative proxy mutations from the triggering broad-failure window are rolled
-back, field by field rather than by deep-copying each proxy's full result
-history on every healthy feedback event. While active, aggregate per-minute
-feedback continues, in-flight leases are released, and proxy reputation
-mutation pauses for every source rather than only the reporting one - a
-`dead` report from a source the guard has judged unreliable must not strip the
-reputation those proxies earned elsewhere. A paused source keeps serving from
-its pool throughout; the guard protects reputation, never availability.
+**Rollback covers everything the window changed.** While a source's guard is
+armed but not active, every stat that source's feedback mutates is journalled
+before its first mutation in the window - in the reporting source and in every
+other source a `dead` report fans out to. When the window turns out to be a
+broad failure, every journalled stat in every source is restored, and every
+proxy demoted from the premium list during the window is restored with it.
+v3.3.8 journalled only the reporting source: in a reproduction with ten
+proxies shared by two sources, the guard activated and rolled the reporting
+source back, while nine failures fanned out to the other source stayed, and
+premium demotions stayed until the next sync.
+
+While a source's guard is active, aggregate per-minute feedback continues,
+in-flight leases are released, and that source's feedback mutates no
+reputation anywhere: not its own stats, and no `dead` fan-out into other
+sources. In the other direction, a `dead` report from any source never mutates
+a target source whose own guard is active - that source has been judged unable
+to tell a dead proxy from its own outage, so its stats stay frozen until it
+recovers. Other sources keep learning normally; the pause is not global. A
+paused source keeps serving from its pool throughout; the guard protects
+reputation, never availability.
+
+All reputation state - every source's stats, guards, journals and the premium
+list - is mutated under one lock, so a rollback and a fan-out from another
+source cannot interleave, and a backup sees either all of a feedback event's
+effects or none of them.
 A completed recovery window reaching
 `outage_recovery_baseline_ratio` of the baseline, with enough distinct
 proxies, resumes learning. Transitions are logged, and
@@ -386,22 +488,29 @@ Prometheus metrics expose active state and paused-update totals per source.
 
 Routing is split into a control plane and a data plane.
 
-`_rebuild_candidate_pool()` decides everything: which proxies are in the pool
-and in what order. It runs inside the pool sync - reusing the pass that already
+The pool rebuild decides everything: which proxies are in the pool and in what
+order. It runs inside the pool sync - reusing the pass that already
 refreshes every score - and on `pool_refresh_seconds` between syncs. It also
 seeds a stat for every pool member, because anything that can be handed out
 needs somewhere to record feedback, or a proxy served from the reserve could
 never earn its score.
 
-`allocate_proxy()` holds no pool logic: one dict lookup and one draw - uniform
-over the exploration slots, or a bisection over the ranked slots' cumulative
-weights, which the rebuild computes. Nothing in it scales beyond a logarithm
-of the pool size, and nothing in it can refuse. Its only `None` is an empty pool, which means an empty database.
+A handout holds no pool logic: one lookup and one draw - uniform over the
+exploration slots, or a bisection over the ranked slots' cumulative weights,
+which the rebuild computes. Nothing in it scales beyond a logarithm of the pool
+size, and nothing in it can refuse. Its only empty answer is an empty pool,
+which means an empty database.
+
+The rebuild publishes its result, together with the configuration and the
+premium list it was built from, as one immutable snapshot swapped in
+atomically. A handout reads one snapshot, so it can never pair a new pool with
+an old configuration or the reverse; only recording the lease takes the
+reputation lock.
 
 The pool is therefore allowed to be stale, and that staleness is bounded by
-`pool_refresh_seconds`. Nothing is repaired on the request thread - a rebuild
-there would put pool-sized work behind the manager lock on every handout, and a
-request arriving while the pool is stale still has a pool. Staleness costs
+`pool_refresh_seconds`. Nothing is repaired on the request path - a rebuild
+there would put pool-sized work behind a lock on every handout, and a request
+arriving while the pool is stale still has a pool. Staleness costs
 ranking accuracy, which feedback corrects on the next rebuild; it never costs
 availability, which is the trade the previous design got backwards.
 
@@ -413,10 +522,34 @@ covers embedders that construct a manager without running the sync lifecycle.
 JSON snapshots contain root-level `scoring_version = 2`. Matching-version
 derived estimator state is validated and restored. Keys an older build wrote
 that the current one does not know - `trial_handout_count`, `retry_after_ts`
-and `inflight` among them - are ignored on load, never rejected. There is no
-migration script: `database_setup.sql` is the only schema authority. A missing or mismatched
+and `inflight` among them - are ignored on load, never rejected. A missing or mismatched
 version never trusts stored derived scores: valid `recent_results` are replayed
 in timestamp order.
+
+A snapshot is point-in-time across all sources: the reputation state is copied
+in one critical section under the reputation lock - flat fields and value
+copies of the bounded result windows, no I/O - and encoded, written, synced
+and renamed into place after the lock is released. Tentative mutations of an
+unfinished outage-guard window are written as their journalled values, so an
+unconfirmed window is never persisted as committed state. Leases are omitted.
+The file is compact JSON, written every `stats_backup_interval_seconds`
+(default 300) and on shutdown; a backup is cheap enough that a crash costs at
+most a few minutes of learning. The format stays readable by v3.3.8 and v3.3.8
+backups stay readable here: a backup written by either restores in the other
+with the same estimator state.
+
+The database schema is `database_setup.sql` and nothing else. It is
+idempotent: running it on an empty database creates every table, and running
+it on an existing database applies the current release's added columns and
+indexes in place, preserving rows. There is no migration framework, no
+migration table and no migration history; the binary never changes the schema
+at startup, but it refuses to start when the required columns and tables are
+not already there.
+
+A change that cannot be applied in place is destructive. The CHANGELOG marks
+such a release, and upgrading it means dropping the database or its tables and
+running `database_setup.sql` again: stored proxies and minute statistics start
+over, and reputation survives in the JSON snapshot.
 
 Proxy reputation is not mirrored into PostgreSQL. If a JSON snapshot is absent
 or intentionally skipped, each proxy starts from the fixed prior and relearns
@@ -444,8 +577,10 @@ The optional cold-start mode is non-destructive:
 ## 7. Configuration ownership
 
 All thresholds above live in `[source_pool]` and are documented in
-`config/config.example.ini`. Missing deployment keys are reported by
-`check_config_drift()`. `config.ini` remains optional and git-ignored.
+`config/config.example.toml`, whose values are the code's defaults one for one.
+Missing deployment keys are reported by the config drift check at startup and
+by `doctor`. `config.toml` remains optional and git-ignored. TOML is the only
+runtime format; `smartproxy config migrate` converts a legacy INI file once.
 
 `[sources] predefined_sources` is the only place a source is declared. A
 `[source_pool.<source>]` section overrides that source's pool shape (4) and
@@ -456,14 +591,23 @@ silently kept the default. An unknown key in such a section, or a value
 outside the bounds `[source_pool]` enforces for the same key, is the same
 error. Each fails config load: startup raises, and `/reload-sources` raises
 and keeps the running configuration. Override sections are per deployment and
-are not diffed by `check_config_drift()`.
+are not diffed by the drift check.
 
 `/reload-sources` applies overrides without a restart. Once the reload
 commits, the reserve is re-read and every pool is rebuilt from it, so a raised
 `candidate_pool_size` fills at once rather than at the next sync, and the
 reload result reports the effective per-source overrides.
-`./scripts/start_proxy.sh reload` provides the management CLI trigger for this
-endpoint, verifying connectivity and reporting the reload verdict.
+A reload reads and validates the file and queries the database before taking
+any lock, then publishes configuration, sources, reserve and pools in one swap;
+there is no window in which a pool is empty. A source added by a reload starts
+with fresh per-source scores - every servable proxy enters its pool at the
+prior - rather than inheriting another source's evidence. A fetch job whose URL,
+interval and default protocol did not change keeps its schedule and failure
+count, so a reload re-fetches only new or changed sources - v3.3.8 re-fetched
+every source with no backoff record on every reload.
+`smartproxy reload` is the management
+CLI trigger for this endpoint; it exits non-zero when the reload fails or the
+service does not answer.
 
 ## 8. Operational observation
 

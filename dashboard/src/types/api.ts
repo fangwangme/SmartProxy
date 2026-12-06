@@ -1,5 +1,5 @@
 /**
- * Wire types for the dashboard endpoints in `src/api/server.py`.
+ * Wire types for the dashboard endpoints in `internal/api`.
  *
  * `success_rate` is `null` for a time slot with no traffic — the backend
  * deliberately distinguishes "no requests" from "0% success", so charts must
@@ -26,6 +26,8 @@ export interface DailyStats {
 export interface TimeseriesPoint {
   /** `HH:MM`, local to the server. */
   time: string
+  /** RFC 3339 slot start, used as the stable row key across DST. */
+  ts: string
   /** `null` when the slot saw no traffic. */
   success_rate: number | null
   total_requests: number
@@ -59,5 +61,7 @@ export interface ChartPoint {
  */
 export interface ChartRow {
   time: string
+  ts: string
+  epochMs: number
   bySource: Record<string, ChartPoint>
 }

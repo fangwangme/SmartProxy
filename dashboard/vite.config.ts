@@ -6,12 +6,12 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      // The Flask API from `src/api/server.py`.
+      // The Go service (internal/api).
       '/api': 'http://127.0.0.1:6942',
     },
   },
   build: {
-    // Served by Flask as its `static_folder` (see src/api/server.py).
+    // Served by the Go service as its dashboard directory.
     outDir: '../.local/dist',
     emptyOutDir: true,
   },
