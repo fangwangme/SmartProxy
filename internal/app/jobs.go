@@ -174,8 +174,7 @@ func (m *App) refreshDashboardSources(ctx context.Context) {
 	m.logger.Info("dashboard sources refreshed", "count", len(sources))
 }
 
-func (m *App) largestPoolSize() int {
-	cfg := m.Config()
+func largestPoolSize(cfg *config.Config) int {
 	largest := cfg.SourcePool.CandidatePoolSize
 	for _, override := range cfg.SourcePool.Overrides {
 		if override.CandidatePoolSize != nil && *override.CandidatePoolSize > largest {

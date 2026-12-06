@@ -7,15 +7,9 @@ import (
 	"math"
 	"math/rand"
 	"sort"
-	"strings"
 
 	"github.com/fangwangme/SmartProxy/internal/domain"
 )
-
-// isSocks reports whether the canonical proxy URL uses a SOCKS protocol.
-func isSocks(proxy string) bool {
-	return strings.HasPrefix(proxy, "socks4://") || strings.HasPrefix(proxy, "socks5://")
-}
 
 // TopTier is the reporting tier list; it is also the input to
 // selection_strategy = tiered.
@@ -26,7 +20,7 @@ func TopTier(stats map[string]*domain.ProxyStat, active map[string]struct{}, bas
 	}
 	entries := make([]entry, 0, len(active))
 	for proxy := range active {
-		if !allowSocks && isSocks(proxy) {
+		if !allowSocks && domain.IsSocks(proxy) {
 			continue
 		}
 		score := baseline
@@ -68,13 +62,13 @@ func BuildPool(
 	position := make(map[string]int, len(active)+len(reserve))
 	allowSocks := shape.AllowsSocks(source)
 	for proxy := range active {
-		if !allowSocks && isSocks(proxy) {
+		if !allowSocks && domain.IsSocks(proxy) {
 			continue
 		}
 		position[proxy] = 0
 	}
 	for index, proxy := range reserve {
-		if !allowSocks && isSocks(proxy) {
+		if !allowSocks && domain.IsSocks(proxy) {
 			continue
 		}
 		if _, exists := position[proxy]; !exists {
@@ -280,7 +274,7 @@ func BuildPremiumList(stats map[string]map[string]*domain.ProxyStat, active map[
 			if _, ok := active[proxy]; !ok {
 				continue
 			}
-			if isSocks(proxy) && !shape.AllowsSocks(source) {
+			if domain.IsSocks(proxy) && !shape.AllowsSocks(source) {
 				continue
 			}
 			if !domain.PremiumGrade(stat, minUsage, baseline) {

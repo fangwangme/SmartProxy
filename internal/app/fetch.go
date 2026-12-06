@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/fangwangme/SmartProxy/internal/config"
 	"github.com/fangwangme/SmartProxy/internal/fetcher"
 )
 
@@ -135,8 +136,52 @@ func (m *App) publishReserve(ctx context.Context) error {
 	return nil
 }
 
+func anySourceDisallowsSocks(cfg *config.Config) bool {
+	shape := domainShape(cfg)
+	for _, source := range cfg.Sources.Predefined {
+		if !shape.AllowsSocks(source) {
+			return true
+		}
+	}
+	return false
+}
+
+func mergeUniqueReserve(pages ...[]string) []string {
+	seen := make(map[string]struct{})
+	var merged []string
+	for _, page := range pages {
+		for _, proxy := range page {
+			if _, ok := seen[proxy]; ok {
+				continue
+			}
+			seen[proxy] = struct{}{}
+			merged = append(merged, proxy)
+		}
+	}
+	return merged
+}
+
+// reservePage returns the global reserve page and, when any source disallows
+// socks, an additional non-SOCKS page so those sources can still fill their
+// candidate pools.
+func (m *App) reservePage(ctx context.Context, cfg *config.Config) ([]string, error) {
+	largest := largestPoolSize(cfg)
+	page, err := m.db.GetReserveProxies(ctx, largest)
+	if err != nil {
+		return nil, err
+	}
+	if !anySourceDisallowsSocks(cfg) {
+		return page, nil
+	}
+	nonSocks, err := m.db.GetReserveProxiesExcludingSocks(ctx, largest)
+	if err != nil {
+		return nil, err
+	}
+	return mergeUniqueReserve(page, nonSocks), nil
+}
+
 func (m *App) composeReserve(ctx context.Context, active map[string]struct{}) []string {
-	page, err := m.db.GetReserveProxies(ctx, m.largestPoolSize())
+	page, err := m.reservePage(ctx, m.Config())
 	if err != nil {
 		m.logger.Warn("reserve proxy query failed; keeping the previous reserve", "error", err)
 		if snapshot := m.store.Snapshot(); snapshot != nil {

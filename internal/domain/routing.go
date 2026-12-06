@@ -1,5 +1,12 @@
 package domain
 
+import "strings"
+
+// IsSocks reports whether the canonical proxy URL uses a SOCKS protocol.
+func IsSocks(proxy string) bool {
+	return strings.HasPrefix(proxy, "socks4://") || strings.HasPrefix(proxy, "socks5://")
+}
+
 // Override is one source's pool-shape override. Nil fields inherit the
 // [source_pool] value.
 type Override struct {

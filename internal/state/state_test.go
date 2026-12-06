@@ -190,6 +190,28 @@ func premiumSet(store *Store) map[string]string {
 	return set
 }
 
+func TestPremiumRollbackSkipsSocksForNoSocksSource(t *testing.T) {
+	store, _ := testStore(t)
+	denySocks := false
+	store.p.Shape.Overrides = map[string]domain.Override{
+		"source1": {SupportsSocks: &denySocks},
+	}
+	proxy := "socks5://192.0.2.99:1080"
+	guard := &guard{removedPremium: []domain.PremiumEntry{{Proxy: proxy, Source: "source1", Score: 10}}}
+
+	store.mu.Lock()
+	store.statsPool("source1")[proxy] = &domain.ProxyStat{Score: 10, SuccessCount: 10}
+	store.active[proxy] = struct{}{}
+	store.premium = nil
+	store.premiumByProxy = map[string]string{}
+	store.syncPremiumAfterRollbackLocked(guard)
+	store.mu.Unlock()
+
+	if got := premiumSet(store); len(got) != 0 {
+		t.Fatalf("premium list = %v, want the socks entry filtered out", got)
+	}
+}
+
 func TestOutageRollbackCoversEverySourceAndPremium(t *testing.T) {
 	store, _ := testStore(t)
 	proxies := sharedProxies()
