@@ -168,21 +168,45 @@ func (d *DB) GetActiveProxies(ctx context.Context) (map[string]struct{}, error) 
 }
 
 func (d *DB) GetReserveProxies(ctx context.Context, limit int) ([]string, error) {
+	return d.getReserveProxies(ctx, limit, false)
+}
+
+// GetReserveProxiesExcludingSocks returns reserve rows that a source that
+// cannot serve socks proxies can use, so its pool is not under-filled by a
+// socks-heavy global page.
+func (d *DB) GetReserveProxiesExcludingSocks(ctx context.Context, limit int) ([]string, error) {
+	return d.getReserveProxies(ctx, limit, true)
+}
+
+func (d *DB) getReserveProxies(ctx context.Context, limit int, excludeSocks bool) ([]string, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	queryCtx, cancel := d.query(ctx)
 	defer cancel()
-	rows, err := d.pool.Query(queryCtx, `
+	query := `
 		SELECT protocol, ip, port
 		FROM proxies
-		WHERE is_active = false
+		WHERE is_active = false`
+	if excludeSocks {
+		query += ` AND protocol NOT IN ('socks4', 'socks5')`
+	}
+	query += `
 		ORDER BY last_validated_at ASC NULLS FIRST, id ASC
-		LIMIT $1`, limit)
+		LIMIT $1`
+	rows, err := d.pool.Query(queryCtx, query, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanReserveProxies(rows)
+}
+
+func scanReserveProxies(rows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}) ([]string, error) {
 	var result []string
 	for rows.Next() {
 		var protocol, ip string

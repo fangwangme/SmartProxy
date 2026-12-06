@@ -15,7 +15,7 @@ func buildSnapshot(view state.View) domain.Snapshot {
 		// Only the tiered strategy reads the reporting tier.
 		var topTier map[string]struct{}
 		if view.Params.Shape.SelectionStrategy == "tiered" {
-			topTier = routing.TopTier(stats, view.Active, view.Params.Baseline, view.Params.MaxPoolSize, view.Params.TopTierSize)
+			topTier = routing.TopTier(stats, view.Active, view.Params.Baseline, view.Params.MaxPoolSize, view.Params.TopTierSize, view.Params.Shape.AllowsSocks(source))
 		}
 		pools[source] = routing.BuildPool(source, stats, view.Active, view.Reserve, topTier,
 			view.Params.Baseline, view.Params.Shape)
@@ -26,7 +26,7 @@ func buildSnapshot(view state.View) domain.Snapshot {
 	}
 	return domain.Snapshot{
 		Pools:   pools,
-		Premium: routing.BuildPremiumList(view.Stats, view.Active, view.Params.PremiumMinUsage, view.Params.Baseline, view.Params.PremiumPoolSize),
+		Premium: routing.BuildPremiumList(view.Stats, view.Active, view.Params.PremiumMinUsage, view.Params.Baseline, view.Params.PremiumPoolSize, view.Params.Shape),
 		Active:  active,
 		Reserve: append([]string(nil), view.Reserve...),
 	}

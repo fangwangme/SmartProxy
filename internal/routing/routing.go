@@ -13,13 +13,16 @@ import (
 
 // TopTier is the reporting tier list; it is also the input to
 // selection_strategy = tiered.
-func TopTier(stats map[string]*domain.ProxyStat, active map[string]struct{}, baseline float64, maxPoolSize, topTierSize int) map[string]struct{} {
+func TopTier(stats map[string]*domain.ProxyStat, active map[string]struct{}, baseline float64, maxPoolSize, topTierSize int, allowSocks bool) map[string]struct{} {
 	type entry struct {
 		proxy string
 		score float64
 	}
 	entries := make([]entry, 0, len(active))
 	for proxy := range active {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
+			continue
+		}
 		score := baseline
 		if stat := stats[proxy]; stat != nil {
 			score = stat.Score
@@ -57,10 +60,17 @@ func BuildPool(
 	shape domain.Shape,
 ) domain.CandidateDraw {
 	position := make(map[string]int, len(active)+len(reserve))
+	allowSocks := shape.AllowsSocks(source)
 	for proxy := range active {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
+			continue
+		}
 		position[proxy] = 0
 	}
 	for index, proxy := range reserve {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
+			continue
+		}
 		if _, exists := position[proxy]; !exists {
 			position[proxy] = index + 1
 		}
@@ -257,11 +267,14 @@ func cumulativeWeights(
 
 // BuildPremiumList returns the active, premium-grade proxies in the order the
 // endpoint serves them: highest score first, URL as the tie-break.
-func BuildPremiumList(stats map[string]map[string]*domain.ProxyStat, active map[string]struct{}, minUsage int64, baseline float64, limit int) []domain.PremiumEntry {
+func BuildPremiumList(stats map[string]map[string]*domain.ProxyStat, active map[string]struct{}, minUsage int64, baseline float64, limit int, shape domain.Shape) []domain.PremiumEntry {
 	best := map[string]domain.PremiumEntry{}
 	for source, sourceStats := range stats {
 		for proxy, stat := range sourceStats {
 			if _, ok := active[proxy]; !ok {
+				continue
+			}
+			if !shape.AllowsProxy(source, proxy) {
 				continue
 			}
 			if !domain.PremiumGrade(stat, minUsage, baseline) {

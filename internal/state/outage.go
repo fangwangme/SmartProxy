@@ -166,6 +166,9 @@ func (s *Store) syncPremiumAfterRollbackLocked(guard *guard) {
 		if _, present := existing[entry.Proxy]; present {
 			continue
 		}
+		if !s.p.Shape.AllowsProxy(entry.Source, entry.Proxy) {
+			continue
+		}
 		if _, active := s.active[entry.Proxy]; !active {
 			continue
 		}

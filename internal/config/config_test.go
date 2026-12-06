@@ -85,6 +85,29 @@ func TestPoolOverrideRejectsUnknownKey(t *testing.T) {
 	}
 }
 
+func TestPoolOverrideSupportsSocks(t *testing.T) {
+	source, err := os.ReadFile(exampleConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source) + "\n[source_pool.default]\nsupports_socks = false\n"
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.SourcePool.SupportsSocks {
+		t.Fatal("global supports_socks default = false, want true")
+	}
+	override, ok := cfg.SourcePool.Overrides["default"]
+	if !ok || override.SupportsSocks == nil || *override.SupportsSocks {
+		t.Fatalf("default supports_socks override = %+v, want false", override)
+	}
+}
+
 func TestCandidatePoolSizeMustBePositive(t *testing.T) {
 	source, err := os.ReadFile(exampleConfig(t))
 	if err != nil {

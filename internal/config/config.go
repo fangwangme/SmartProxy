@@ -56,6 +56,7 @@ const (
 	DefaultCandidatePoolSize           = 300
 	DefaultPoolRefreshSeconds          = 60.0
 	DefaultExplorationSlots            = 30
+	DefaultSupportsSocks               = true
 	DefaultProxyInflightTimeoutSeconds = 120.0
 	DefaultSelectionStrategy           = "softmax"
 	DefaultSelectionWeightFloor        = 1.0
@@ -90,6 +91,7 @@ type PoolOverride struct {
 	CandidatePoolSize  *int
 	ExplorationSlots   *int
 	SoftmaxTemperature *float64
+	SupportsSocks      *bool
 }
 
 // FetcherJob is one [proxy_source_*] section.
@@ -199,6 +201,7 @@ type SourcePoolConfig struct {
 	CandidatePoolSize         int
 	PoolRefresh               time.Duration
 	ExplorationSlots          int
+	SupportsSocks             bool
 	ProxyInflightTimeout      time.Duration
 	SelectionWeightFloor      float64
 	SoftmaxTemperature        float64

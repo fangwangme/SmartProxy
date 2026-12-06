@@ -1,5 +1,5 @@
 # ===================================================================
-# Intelligent Proxy Service V3.4.0 Configuration
+# Intelligent Proxy Service V3.4.1 Configuration
 # ===================================================================
 
 [server]
@@ -177,6 +177,10 @@ pool_refresh_seconds = 60
 # slots (30 / 300 = 10%), drawn uniformly. 0 disables the rotation; a value at
 # or above candidate_pool_size still fills the pool, all of it by rotation.
 exploration_slots = 30
+# Whether clients of this source can use SOCKS proxies. When false, socks4 and
+# socks5 proxies leave this source's candidate pool, its exploration slots and
+# its premium entries; every other source keeps them. Defaults to true.
+supports_socks = true
 # Outstanding-handout bookkeeping. Nothing on the selection path reads it; it
 # is what lets the service tell a first feedback report from a duplicate or a
 # late one. This timeout closes a handout nobody ever reported.
@@ -240,12 +244,13 @@ outage_recovery_baseline_ratio = 0.3
 # --- Per-source pool shape -------------------------------------------------
 #
 # A [source_pool.<source>] section overrides candidate_pool_size,
-# exploration_slots and softmax_temperature for that one source; keys it
-# leaves out, and sources without a section, use the values above. Use it for
-# a target that needs many more distinct proxies in rotation than the rest -
-# e.g. one whose client waits between two requests through the same IP: a
-# wider pool and a higher temperature spread its traffic over more proxies,
-# while the wait itself stays in the client.
+# exploration_slots, softmax_temperature and supports_socks for that one
+# source; keys it leaves out, and sources without a section, use the values
+# above. Use it for a target that needs many more distinct proxies in rotation
+# than the rest - e.g. one whose client waits between two requests through the
+# same IP: a wider pool and a higher temperature spread its traffic over more
+# proxies, while the wait itself stays in the client. Set supports_socks =
+# false when that target's clients cannot use SOCKS proxies.
 #
 # <source> must be listed in [sources] predefined_sources; a section for any
 # other name, or any other key, fails the load (startup raises, /reload-sources
@@ -255,6 +260,7 @@ outage_recovery_baseline_ratio = 0.3
 # candidate_pool_size = 2000
 # exploration_slots = 200
 # softmax_temperature = 40
+# supports_socks = false
 
 
 [backup]

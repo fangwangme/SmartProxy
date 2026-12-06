@@ -1,11 +1,25 @@
 package domain
 
+import "strings"
+
+// IsSocks reports whether the canonical proxy URL uses a SOCKS protocol.
+func IsSocks(proxy string) bool {
+	return strings.HasPrefix(proxy, "socks4://") || strings.HasPrefix(proxy, "socks5://")
+}
+
+// ProxyAllowed reports whether a source that may or may not serve socks can
+// serve this proxy URL.
+func ProxyAllowed(proxy string, allowSocks bool) bool {
+	return allowSocks || !IsSocks(proxy)
+}
+
 // Override is one source's pool-shape override. Nil fields inherit the
 // [source_pool] value.
 type Override struct {
 	CandidatePoolSize  *int
 	ExplorationSlots   *int
 	SoftmaxTemperature *float64
+	SupportsSocks      *bool
 }
 
 // Shape resolves the effective pool shape for a source.
@@ -16,6 +30,7 @@ type Shape struct {
 	SelectionStrategy     string
 	SelectionWeightFloor  float64
 	TopTierLoadPercentage int
+	SupportsSocks         *bool
 	Overrides             map[string]Override
 }
 
@@ -41,6 +56,22 @@ func (s Shape) Temperature(source string) float64 {
 		return *override.SoftmaxTemperature
 	}
 	return s.SoftmaxTemperature
+}
+
+// AllowsSocks reports whether the source may serve socks4/socks5 proxies.
+func (s Shape) AllowsSocks(source string) bool {
+	if override, ok := s.Overrides[source]; ok && override.SupportsSocks != nil {
+		return *override.SupportsSocks
+	}
+	if s.SupportsSocks != nil {
+		return *s.SupportsSocks
+	}
+	return true
+}
+
+// AllowsProxy reports whether the source may serve this proxy URL.
+func (s Shape) AllowsProxy(source, proxy string) bool {
+	return ProxyAllowed(proxy, s.AllowsSocks(source))
 }
 
 // CandidateDraw is one source's pool and the two ways a handout picks from it.

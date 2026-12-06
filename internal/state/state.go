@@ -294,7 +294,11 @@ func (s *Store) usableLocked() int {
 func (s *Store) rebuildLocked(now float64, age bool) domain.Snapshot {
 	for _, source := range s.p.PredefinedSources {
 		pool := s.statsPool(source)
+		allowSocks := s.p.Shape.AllowsSocks(source)
 		for proxy := range s.active {
+			if !domain.ProxyAllowed(proxy, allowSocks) {
+				continue
+			}
 			if _, exists := pool[proxy]; !exists {
 				stat := scoring.NewStat(s.p.Scoring)
 				pool[proxy] = &stat
@@ -367,10 +371,17 @@ func (s *Store) truncateLocked(source string, pool map[string]*domain.ProxyStat)
 		return
 	}
 	servable := make(map[string]struct{}, len(s.active)+len(s.reserve))
+	allowSocks := s.p.Shape.AllowsSocks(source)
 	for proxy := range s.active {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
+			continue
+		}
 		servable[proxy] = struct{}{}
 	}
 	for _, proxy := range s.reserve {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
+			continue
+		}
 		servable[proxy] = struct{}{}
 	}
 	live := make([]string, 0, len(pool))
@@ -426,8 +437,10 @@ func hasOpenLease(stat *domain.ProxyStat) bool {
 }
 
 // Handout draws one proxy for a source and records its lease. It returns nil
-// only when the source's pool is empty, which means the database holds no
-// proxy.
+// when the source's pool is empty: the database holds no proxy the source can
+// serve. A source with supports_socks=false can have an empty pool while the
+// global active set still holds proxies, so /health's usable count is not a
+// per-source signal.
 func (s *Store) Handout(source string) *Handout {
 	source = s.NormalizeSource(source)
 	snapshot := s.snapshot.Load()
@@ -609,6 +622,9 @@ func (s *Store) bestRecordsOutsideLocked(shape domain.Shape, covered map[string]
 		candidates := make([]candidate, 0, limit)
 		for proxy, stat := range pool {
 			if _, ok := covered[proxy]; ok || stat.LastFeedbackTS == nil {
+				continue
+			}
+			if !shape.AllowsProxy(source, proxy) {
 				continue
 			}
 			candidates = append(candidates, candidate{proxy: proxy, score: stat.Score})

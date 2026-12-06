@@ -126,13 +126,7 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 			active[proxy] = struct{}{}
 		}
 	}
-	largest := next.SourcePool.CandidatePoolSize
-	for _, override := range next.SourcePool.Overrides {
-		if override.CandidatePoolSize != nil && *override.CandidatePoolSize > largest {
-			largest = *override.CandidatePoolSize
-		}
-	}
-	page, err := m.db.GetReserveProxies(ctx, largest)
+	page, err := m.reservePage(ctx, next)
 	if err != nil {
 		return nil, fmt.Errorf("reload reserve query: %w", err)
 	}
@@ -251,6 +245,9 @@ func overrideSummary(cfg *config.Config) map[string]map[string]any {
 		}
 		if override.SoftmaxTemperature != nil {
 			values["softmax_temperature"] = *override.SoftmaxTemperature
+		}
+		if override.SupportsSocks != nil {
+			values["supports_socks"] = *override.SupportsSocks
 		}
 		result[source] = values
 	}
