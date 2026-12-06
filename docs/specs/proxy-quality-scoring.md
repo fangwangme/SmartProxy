@@ -224,11 +224,11 @@ describes what one target's clients can use, not the quality of the proxy
 population. The effective value follows the same inheritance rule as the shape
 keys, and `/reload-sources` applies a change without a restart.
 
-Apart from `supports_socks`, no key is per-source. The ranked tier lists and
-the scoring parameters describe the proxy population, not one target's
-appetite for it. The premium pool is global and draws one source per proxy; an
-entry is not eligible when the source it would be served under disallows socks
-and the proxy is a socks proxy.
+Apart from the three shape keys and `supports_socks`, no key is per-source. The
+ranked tier lists and the scoring parameters describe the proxy population, not
+one target's appetite for it. The premium pool is global and draws one source
+per proxy; an entry is not eligible when the source it would be served under
+disallows socks and the proxy is a socks proxy.
 
 A cold pool is the same code path as a warm one. With nothing validated and
 nothing scored, the reserve fills every slot from whatever the fetchers have
