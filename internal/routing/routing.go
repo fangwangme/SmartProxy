@@ -72,8 +72,8 @@ func BuildPool(
 		lastTried float64
 	}
 	entries := make([]candidate, 0, len(position))
-	for proxy, position := range position {
-		entry := candidate{proxy: proxy, score: baseline, position: position}
+	for proxy, pos := range position {
+		entry := candidate{proxy: proxy, score: baseline, position: pos}
 		if stat := stats[proxy]; stat != nil {
 			entry.score = stat.Score
 			if stat.LastHandedOutTS != nil && *stat.LastHandedOutTS > entry.lastTried {
