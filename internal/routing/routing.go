@@ -20,7 +20,7 @@ func TopTier(stats map[string]*domain.ProxyStat, active map[string]struct{}, bas
 	}
 	entries := make([]entry, 0, len(active))
 	for proxy := range active {
-		if !allowSocks && domain.IsSocks(proxy) {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
 			continue
 		}
 		score := baseline
@@ -62,13 +62,13 @@ func BuildPool(
 	position := make(map[string]int, len(active)+len(reserve))
 	allowSocks := shape.AllowsSocks(source)
 	for proxy := range active {
-		if !allowSocks && domain.IsSocks(proxy) {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
 			continue
 		}
 		position[proxy] = 0
 	}
 	for index, proxy := range reserve {
-		if !allowSocks && domain.IsSocks(proxy) {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
 			continue
 		}
 		if _, exists := position[proxy]; !exists {
@@ -274,7 +274,7 @@ func BuildPremiumList(stats map[string]map[string]*domain.ProxyStat, active map[
 			if _, ok := active[proxy]; !ok {
 				continue
 			}
-			if domain.IsSocks(proxy) && !shape.AllowsSocks(source) {
+			if !shape.AllowsProxy(source, proxy) {
 				continue
 			}
 			if !domain.PremiumGrade(stat, minUsage, baseline) {

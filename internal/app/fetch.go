@@ -136,14 +136,16 @@ func (m *App) publishReserve(ctx context.Context) error {
 	return nil
 }
 
-func anySourceDisallowsSocks(cfg *config.Config) bool {
+func socksPolicy(cfg *config.Config) (allowAny, denyAny bool) {
 	shape := domainShape(cfg)
 	for _, source := range cfg.Sources.Predefined {
-		if !shape.AllowsSocks(source) {
-			return true
+		if shape.AllowsSocks(source) {
+			allowAny = true
+		} else {
+			denyAny = true
 		}
 	}
-	return false
+	return allowAny, denyAny
 }
 
 func mergeUniqueReserve(pages ...[]string) []string {
@@ -161,19 +163,23 @@ func mergeUniqueReserve(pages ...[]string) []string {
 	return merged
 }
 
-// reservePage returns the global reserve page and, when any source disallows
-// socks, an additional non-SOCKS page so those sources can still fill their
-// candidate pools.
+// reservePage returns the reserve page a source set can use. When every source
+// allows socks it is the global page; when none does it is the non-SOCKS page;
+// a mixed set gets both, deduplicated.
 func (m *App) reservePage(ctx context.Context, cfg *config.Config) ([]string, error) {
 	largest := largestPoolSize(cfg)
-	page, err := m.db.GetReserveProxies(ctx, largest)
+	allowAny, denyAny := socksPolicy(cfg)
+	if !denyAny {
+		return m.db.GetReserveProxies(ctx, largest)
+	}
+	nonSocks, err := m.db.GetReserveProxiesExcludingSocks(ctx, largest)
 	if err != nil {
 		return nil, err
 	}
-	if !anySourceDisallowsSocks(cfg) {
-		return page, nil
+	if !allowAny {
+		return nonSocks, nil
 	}
-	nonSocks, err := m.db.GetReserveProxiesExcludingSocks(ctx, largest)
+	page, err := m.db.GetReserveProxies(ctx, largest)
 	if err != nil {
 		return nil, err
 	}

@@ -296,7 +296,7 @@ func (s *Store) rebuildLocked(now float64, age bool) domain.Snapshot {
 		pool := s.statsPool(source)
 		allowSocks := s.p.Shape.AllowsSocks(source)
 		for proxy := range s.active {
-			if !allowSocks && domain.IsSocks(proxy) {
+			if !domain.ProxyAllowed(proxy, allowSocks) {
 				continue
 			}
 			if _, exists := pool[proxy]; !exists {
@@ -373,13 +373,13 @@ func (s *Store) truncateLocked(source string, pool map[string]*domain.ProxyStat)
 	servable := make(map[string]struct{}, len(s.active)+len(s.reserve))
 	allowSocks := s.p.Shape.AllowsSocks(source)
 	for proxy := range s.active {
-		if !allowSocks && domain.IsSocks(proxy) {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
 			continue
 		}
 		servable[proxy] = struct{}{}
 	}
 	for _, proxy := range s.reserve {
-		if !allowSocks && domain.IsSocks(proxy) {
+		if !domain.ProxyAllowed(proxy, allowSocks) {
 			continue
 		}
 		servable[proxy] = struct{}{}
@@ -624,7 +624,7 @@ func (s *Store) bestRecordsOutsideLocked(shape domain.Shape, covered map[string]
 			if _, ok := covered[proxy]; ok || stat.LastFeedbackTS == nil {
 				continue
 			}
-			if !shape.AllowsSocks(source) && domain.IsSocks(proxy) {
+			if !shape.AllowsProxy(source, proxy) {
 				continue
 			}
 			candidates = append(candidates, candidate{proxy: proxy, score: stat.Score})

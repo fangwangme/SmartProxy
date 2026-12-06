@@ -7,6 +7,12 @@ func IsSocks(proxy string) bool {
 	return strings.HasPrefix(proxy, "socks4://") || strings.HasPrefix(proxy, "socks5://")
 }
 
+// ProxyAllowed reports whether a source that may or may not serve socks can
+// serve this proxy URL.
+func ProxyAllowed(proxy string, allowSocks bool) bool {
+	return allowSocks || !IsSocks(proxy)
+}
+
 // Override is one source's pool-shape override. Nil fields inherit the
 // [source_pool] value.
 type Override struct {
@@ -61,6 +67,11 @@ func (s Shape) AllowsSocks(source string) bool {
 		return *s.SupportsSocks
 	}
 	return true
+}
+
+// AllowsProxy reports whether the source may serve this proxy URL.
+func (s Shape) AllowsProxy(source, proxy string) bool {
+	return ProxyAllowed(proxy, s.AllowsSocks(source))
 }
 
 // CandidateDraw is one source's pool and the two ways a handout picks from it.
