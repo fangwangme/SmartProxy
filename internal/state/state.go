@@ -142,7 +142,17 @@ type Store struct {
 
 	minuteBuffer map[int64]map[string]*minuteCounts
 	flushPending *flushPending
+	// feedbackDropped counts source-minute aggregates discarded because the
+	// buffer stayed full through a database outage longer than retention.
+	feedbackDropped        int64
+	feedbackDroppedSuccess int64
+	feedbackDroppedFailure int64
 }
+
+// feedbackBufferMaxMinutes bounds the in-memory aggregate queue at seven days
+// of minutes. During a longer database outage the oldest minutes are dropped
+// (and counted) instead of growing without limit.
+const feedbackBufferMaxMinutes = 7 * 24 * 60
 
 type minuteCounts struct {
 	success int64

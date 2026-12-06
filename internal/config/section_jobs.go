@@ -9,7 +9,7 @@ import (
 )
 
 func (c *Config) loadValidator(r *reader) error {
-	targets := splitList(r.str("validator", "validation_targets", ""))
+	targets := r.list("validator", "validation_targets", "")
 	if len(targets) == 0 {
 		targets = []string{strings.TrimSpace(r.str("validator", "validation_target", DefaultValidationTarget))}
 	}

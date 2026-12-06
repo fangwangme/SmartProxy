@@ -34,6 +34,7 @@ type Service interface {
 	Status() domain.StatusView
 	Counters() domain.FeedbackCounters
 	BufferStats(float64) (int, float64)
+	BufferDropped() (int64, int64, int64)
 	ValidationFailureCounts() map[[2]string]int64
 	Durations() (float64, float64, float64)
 	ProcessFeedback(string, string, int, *float64, string, string) domain.FeedbackResult

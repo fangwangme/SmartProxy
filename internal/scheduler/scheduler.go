@@ -19,6 +19,8 @@ type Task struct {
 	running          bool
 	pending          bool
 	pendingImmediate bool
+	cancel           context.CancelFunc
+	removed          bool
 }
 
 // Scheduler runs tasks on a one-second tick and reports pending work.
@@ -39,18 +41,36 @@ func New(logger *slog.Logger) *Scheduler {
 }
 
 // Add registers or replaces a task. next is when its first run is due.
+// Replacing a running task cancels it and marks it removed, so a stale
+// invocation can neither relaunch itself nor change the replacement's next
+// run.
 func (s *Scheduler) Add(name string, interval time.Duration, next time.Time, run func(context.Context)) *Task {
 	task := &Task{Name: name, Interval: interval, Run: run, next: next}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if old := s.tasks[name]; old != nil {
+		old.removed = true
+		if old.cancel != nil {
+			old.cancel()
+		}
+	}
 	s.tasks[name] = task
 	return task
 }
 
-// Remove drops a task; a running invocation is not interrupted.
+// Remove drops a task and cancels a running invocation. The invocation's
+// completion no longer counts as pending and cannot relaunch itself.
 func (s *Scheduler) Remove(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	task := s.tasks[name]
+	if task == nil {
+		return
+	}
+	task.removed = true
+	if task.cancel != nil {
+		task.cancel()
+	}
 	delete(s.tasks, name)
 }
 
@@ -78,6 +98,33 @@ func (s *Scheduler) SetNext(name string, next time.Time) {
 	if task := s.tasks[name]; task != nil {
 		task.next = next
 	}
+}
+
+// SetNextTask moves a specific task's next due time. A task that has been
+// removed or replaced is ignored, so a fetch that was running across a reload
+// cannot move the replacement's schedule.
+func (s *Scheduler) SetNextTask(task *Task, next time.Time) {
+	if task == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tasks[task.Name] != task {
+		return
+	}
+	task.next = next
+}
+
+// Current reports whether task is still the registered task for its name. A
+// worker that was running across a reload uses it to avoid writing state that
+// belongs to the replacement.
+func (s *Scheduler) Current(task *Task) bool {
+	if task == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tasks[task.Name] == task
 }
 
 // Launch asks for one immediate run. A running invocation gets one pending
@@ -156,17 +203,26 @@ func (s *Scheduler) launchLocked(task *Task) {
 		runCtx = context.Background()
 	}
 	// A fresh context per run: cancelling one task must not cancel siblings.
-	go func(parent context.Context) {
+	ctx, cancel := context.WithCancel(runCtx)
+	task.cancel = cancel
+	go func(ctx context.Context) {
 		defer s.wg.Done()
-		ctx, cancel := context.WithCancel(parent)
 		defer cancel()
 		task.Run(ctx)
 		s.mu.Lock()
 		task.running = false
+		if task.cancel != nil {
+			task.cancel = nil
+		}
 		immediate := task.pendingImmediate
 		again := task.pending
 		task.pending = false
 		task.pendingImmediate = false
+		removed := task.removed
+		if removed {
+			s.mu.Unlock()
+			return
+		}
 		now := time.Now()
 		switch {
 		case immediate:
@@ -183,7 +239,7 @@ func (s *Scheduler) launchLocked(task *Task) {
 			s.launchLocked(task)
 		}
 		s.mu.Unlock()
-	}(runCtx)
+	}(ctx)
 }
 
 // Stop cancels the loop and waits up to wait for running tasks.
@@ -191,6 +247,11 @@ func (s *Scheduler) Stop(wait time.Duration) {
 	s.mu.Lock()
 	if s.runCancel != nil {
 		s.runCancel()
+	}
+	// Completion must not launch a pending follow-up after shutdown started:
+	// it would race the WaitGroup's final Wait and keep the process alive.
+	for _, task := range s.tasks {
+		task.removed = true
 	}
 	s.mu.Unlock()
 	close(s.stop)

@@ -60,6 +60,9 @@ func (f *fakeRuntime) Counters() domain.FeedbackCounters {
 	}
 }
 func (f *fakeRuntime) BufferStats(now float64) (int, float64) { return f.store.BufferStats(now) }
+func (f *fakeRuntime) BufferDropped() (int64, int64, int64) {
+	return f.store.BufferDropped()
+}
 func (f *fakeRuntime) ValidationFailureCounts() map[[2]string]int64 {
 	return map[[2]string]int64{}
 }

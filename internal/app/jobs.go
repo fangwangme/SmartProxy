@@ -18,6 +18,7 @@ type fetchJob struct {
 
 	failureCount int
 	nextRun      time.Time
+	task         *scheduler.Task
 }
 
 const (
@@ -81,6 +82,7 @@ func (m *App) wireScheduler(start time.Time) {
 		task := m.scheduler.Add(fetchTaskName(name), jobs.Interval, jobs.nextRun, func(ctx context.Context) {
 			m.runFetch(ctx, jobs)
 		})
+		jobs.task = task
 		m.jobTasks[name] = task
 	}
 }

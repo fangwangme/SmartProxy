@@ -20,6 +20,10 @@ import (
 type Document struct {
 	Sections []string
 	Values   map[string]map[string]string
+	// Lists keeps TOML arrays as separate elements. Values[] holds the same
+	// array joined for drift display; readers that accept a list use Lists so
+	// an element containing a comma is not split again.
+	Lists map[string]map[string][]string
 	// Order keeps the keys per section in a deterministic order, for drift
 	// messages and migration output.
 	Order map[string][]string
@@ -32,7 +36,11 @@ func ParseTOML(data []byte) (*Document, error) {
 	if err := toml.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
-	doc := &Document{Values: map[string]map[string]string{}, Order: map[string][]string{}}
+	doc := &Document{
+		Values: map[string]map[string]string{},
+		Lists:  map[string]map[string][]string{},
+		Order:  map[string][]string{},
+	}
 	if err := addTable(doc, "", root); err != nil {
 		return nil, err
 	}
@@ -61,7 +69,7 @@ func addTable(doc *Document, section string, table map[string]any) error {
 		return fmt.Errorf("TOML top-level key %q is not inside a table", scalars[0])
 	}
 	for _, key := range scalars {
-		value, err := tomlValue(table[key])
+		value, list, err := tomlValue(table[key])
 		if err != nil {
 			return fmt.Errorf("[%s] %s: %w", section, key, err)
 		}
@@ -70,6 +78,12 @@ func addTable(doc *Document, section string, table map[string]any) error {
 			return fmt.Errorf("[%s] duplicate key %q", section, lower)
 		}
 		doc.Values[section][lower] = value
+		if list != nil {
+			if doc.Lists[section] == nil {
+				doc.Lists[section] = map[string][]string{}
+			}
+			doc.Lists[section][lower] = list
+		}
 		doc.Order[section] = append(doc.Order[section], lower)
 	}
 	for _, key := range tables {
@@ -84,34 +98,34 @@ func addTable(doc *Document, section string, table map[string]any) error {
 	return nil
 }
 
-func tomlValue(value any) (string, error) {
+func tomlValue(value any) (string, []string, error) {
 	switch typed := value.(type) {
 	case string:
-		return typed, nil
+		return typed, nil, nil
 	case int64:
-		return strconv.FormatInt(typed, 10), nil
+		return strconv.FormatInt(typed, 10), nil, nil
 	case float64:
-		return strconv.FormatFloat(typed, 'g', -1, 64), nil
+		return strconv.FormatFloat(typed, 'g', -1, 64), nil, nil
 	case bool:
-		return strconv.FormatBool(typed), nil
+		return strconv.FormatBool(typed), nil, nil
 	case []any:
 		parts := make([]string, 0, len(typed))
 		for _, item := range typed {
 			switch item.(type) {
 			case map[string]any, []any:
-				return "", fmt.Errorf("nested arrays and inline tables are not supported")
+				return "", nil, fmt.Errorf("nested arrays and inline tables are not supported")
 			}
-			text, err := tomlValue(item)
+			text, _, err := tomlValue(item)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			parts = append(parts, text)
 		}
-		return strings.Join(parts, ", "), nil
+		return strings.Join(parts, ", "), parts, nil
 	case time.Time:
-		return "", fmt.Errorf("date/time values are not supported")
+		return "", nil, fmt.Errorf("date/time values are not supported")
 	default:
-		return "", fmt.Errorf("unsupported TOML value type %T", value)
+		return "", nil, fmt.Errorf("unsupported TOML value type %T", value)
 	}
 }
 
@@ -156,6 +170,20 @@ func (d *Document) Get(section, key string) (string, bool) {
 	}
 	value, ok := values[strings.ToLower(key)]
 	return value, ok
+}
+
+// List returns a TOML array's elements. A scalar (legacy or hand-written
+// comma-separated value) returns false and is left to splitList.
+func (d *Document) List(section, key string) ([]string, bool) {
+	values, ok := d.Lists[section]
+	if !ok {
+		return nil, false
+	}
+	list, ok := values[strings.ToLower(key)]
+	if !ok {
+		return nil, false
+	}
+	return append([]string(nil), list...), true
 }
 
 // Options returns the keys of a section in deterministic order.

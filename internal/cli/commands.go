@@ -230,7 +230,7 @@ func migrateConfig(root string, opts options, stdout, stderr io.Writer) int {
 		}
 		output = strings.TrimSuffix(input, filepath.Ext(input)) + ".toml"
 	}
-	sections, keys, err := config.MigrateINI(input, output, opts.force)
+	sections, keys, err := config.MigrateINI(input, output, root, opts.force)
 	if err != nil {
 		fmt.Fprintf(stderr, "config migrate failed: %v\n", err)
 		return 1

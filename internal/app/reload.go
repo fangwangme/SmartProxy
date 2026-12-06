@@ -179,6 +179,7 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 	for name, job := range newJobs {
 		if task, ok := oldTasks[name]; ok && jobIdentityMatches(oldJobs[name], job) {
 			m.jobsMu.Lock()
+			job.task = task
 			m.jobTasks[name] = task
 			m.jobsMu.Unlock()
 			continue
@@ -188,6 +189,7 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 			m.runFetch(ctx, jobs)
 		})
 		m.jobsMu.Lock()
+		jobs.task = task
 		m.jobTasks[name] = task
 		m.jobsMu.Unlock()
 	}

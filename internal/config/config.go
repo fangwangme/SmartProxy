@@ -308,6 +308,13 @@ func (r *reader) str(section, key, def string) string {
 	return def
 }
 
+func (r *reader) list(section, key, def string) []string {
+	if value, ok := r.doc.List(section, key); ok {
+		return value
+	}
+	return splitList(r.str(section, key, def))
+}
+
 func (r *reader) intVal(section, key string, def, low, high int) (int, error) {
 	raw := r.str(section, key, strconv.Itoa(def))
 	value, err := strconv.Atoi(strings.TrimSpace(raw))

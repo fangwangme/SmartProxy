@@ -141,6 +141,11 @@ func (a *App) BufferStats(now float64) (int, float64) {
 	return a.store.BufferStats(now)
 }
 
+// BufferDropped reports aggregates discarded by the feedback retention bound.
+func (a *App) BufferDropped() (int64, int64, int64) {
+	return a.store.BufferDropped()
+}
+
 // ProcessFeedback scores one report.
 func (a *App) ProcessFeedback(source, proxy string, status int, latency *float64, failureKind, handoutID string) domain.FeedbackResult {
 	return a.store.ProcessFeedback(source, proxy, status, latency, failureKind, handoutID)

@@ -4,7 +4,7 @@
 > dependencies they mention (`src/`, `run.py`, `uv`, `.venv`, Waitress, curl)
 > were removed by the Go rewrite. They are kept as release history.
 
-## 3.3.9 — 2026-12-06 — PR #36: Go rewrite, TOML config, and v3.3.8 defect fixes
+## 3.3.9 — 2026-12-06 — PR #37: Go rewrite, TOML config, and v3.3.8 defect fixes
 
 This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/36).
 

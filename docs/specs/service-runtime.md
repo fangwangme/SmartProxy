@@ -4,7 +4,7 @@ What the SmartProxy process does around the scoring and routing contract of
 [proxy-quality-scoring.md](proxy-quality-scoring.md): its HTTP surface, how it
 holds state, schedules work, talks to PostgreSQL and the network, shuts down,
 logs, and is operated. Since issue #36 the service is a single Go binary; the
-last Python release is v3.3.8, and section 12 lists every intentional
+last Python release is v3.3.8, and section 13 lists every intentional
 difference from it.
 
 ## 1. Process
@@ -69,7 +69,8 @@ idle timeouts are bounded; concurrent connections are capped by
 
 `POST /feedback` takes `source` (string, at most 50 characters), `proxy`
 (string), `status` (integer, not boolean), and optionally `response_time_ms`
-(non-negative integer up to `max_feedback_latency_ms`), `failure_kind`
+(a finite, non-negative number up to `max_feedback_latency_ms`; it is
+truncated to whole milliseconds), `failure_kind`
 (string; `dead` fans out, see the scoring spec section 5) and `handout_id`
 (string). Anything else of the wrong type is `400`. Status semantics are the
 scoring spec's section 1a.
@@ -145,7 +146,10 @@ rollback. Write transactions retry serialization failures and deadlocks
 (`40001`, `40P01`) up to `write_max_retries` with exponential backoff from
 `write_retry_base_ms`. Minute aggregates are flushed through the idempotent
 commit ledger: a flush is acknowledged only after it commits, and a retried
-flush never counts twice.
+flush never counts twice. The in-memory aggregate queue holds at most seven
+days of minutes: during a longer outage the oldest minutes are dropped, the
+loss is logged, and the dropped aggregate/report counters are exported as
+`smartproxy_feedback_buffer_dropped_*_total`.
 
 ## 8. Time
 
@@ -219,7 +223,7 @@ detaches.
 | `logs [-n N] [-f]` | tail the current log file; a bare `logs` follows, `-n N` prints recent lines and exits, `-f` follows |
 | `backup`, `reload` | call the endpoint, parse the JSON reply, print the summary |
 | `doctor` | config syntax and drift, database reachability and schema, dashboard build, backup age and readability, port |
-| `config migrate [--config PATH] [--output PATH] [--force]` | convert a legacy INI file to TOML; the service never loads INI |
+| `config migrate [--config PATH] [--output PATH] [--force]` | convert a legacy INI file to TOML offline; the runtime loader validates the result and the target is replaced atomically |
 | `version`, `help` | |
 
 Every command exits `0` on success and non-zero on any failure, timeout, or
@@ -279,9 +283,9 @@ validation_connect_timeout_s`,
 max_response_bytes`. `[server] production_threads` and `background_workers`
 are accepted with deprecation warnings and ignored; the Go scheduler sizes
 itself. `[source_pool] weighted_selection_enabled` is accepted with a warning;
-when no explicit `selection_strategy` is set it selects `tiered`. `[fetcher]
-curl_retries` and `curl_retry_delay_s` keep their names and govern the Go
-fetcher's retries.
+it only maps a `uniform` strategy to `tiered` for legacy compatibility and
+does not override the default `softmax`. `[fetcher] curl_retries` and
+`curl_retry_delay_s` keep their names and govern the Go fetcher's retries.
 
 **Schema:** `proxies` gains `consecutive_failures`, `next_validate_after` and
 `last_seen_at`, and indexes for the validation queues. These are additive:

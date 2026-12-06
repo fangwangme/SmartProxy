@@ -23,6 +23,7 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 	pending := s.service.PendingJobs()
 	now := float64(nowUnix())
 	entries, oldestAge := s.service.BufferStats(now)
+	droppedEntries, droppedSuccess, droppedFailure := s.service.BufferDropped()
 
 	var builder strings.Builder
 	writeMetric := func(name, help, kind, value string) {
@@ -44,6 +45,9 @@ func (s *Server) handleMetrics(writer http.ResponseWriter, request *http.Request
 	writeMetric("smartproxy_reserve_proxies", "Number of reserve proxies the router can serve", "gauge", strconv.Itoa(status.ReserveProxies))
 	writeMetric("smartproxy_feedback_buffer_entries", "Queued source-minute feedback aggregates", "gauge", strconv.Itoa(entries))
 	writeMetric("smartproxy_feedback_buffer_oldest_age_seconds", "Age of the oldest queued feedback aggregate", "gauge", fmt.Sprintf("%.0f", oldestAge))
+	writeMetric("smartproxy_feedback_buffer_dropped_entries_total", "Queued source-minute aggregates dropped by the retention bound", "counter", strconv.FormatInt(droppedEntries, 10))
+	writeMetric("smartproxy_feedback_buffer_dropped_success_total", "Successful reports dropped with their expired buffer aggregates", "counter", strconv.FormatInt(droppedSuccess, 10))
+	writeMetric("smartproxy_feedback_buffer_dropped_failure_total", "Failed reports dropped with their expired buffer aggregates", "counter", strconv.FormatInt(droppedFailure, 10))
 
 	fmt.Fprintf(&builder, "# HELP smartproxy_source_outage_guard_active Whether source reputation updates are paused\n# TYPE smartproxy_source_outage_guard_active gauge\n")
 	for _, source := range sortedGuardSources(status.Guards) {

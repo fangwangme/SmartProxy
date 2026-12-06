@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { hasTraffic } from '../src/utils/chartData'
+import { computeTicks, hasTraffic } from '../src/utils/chartData'
 import type { ChartRow } from '../src/types/api'
 
 const row = (requests: number): ChartRow => ({
@@ -13,6 +13,32 @@ const row = (requests: number): ChartRow => ({
       successCount: requests,
     },
   },
+})
+
+describe('chart X axis across a DST fall-back', () => {
+  test('ticks are unique absolute timestamps even when local time repeats', () => {
+    const slot = (time: string, ts: string): ChartRow => ({
+      time,
+      ts,
+      bySource: {},
+    })
+    const rows = [
+      slot('00:00', '2026-11-01T00:00:00-04:00'),
+      slot('01:00', '2026-11-01T01:00:00-04:00'),
+      slot('01:05', '2026-11-01T01:05:00-04:00'),
+      slot('01:00', '2026-11-01T01:00:00-05:00'),
+      slot('01:05', '2026-11-01T01:05:00-05:00'),
+    ]
+
+    const ticks = computeTicks(rows)
+
+    expect(ticks).toEqual([
+      '2026-11-01T00:00:00-04:00',
+      '2026-11-01T01:00:00-04:00',
+      '2026-11-01T01:00:00-05:00',
+    ])
+    expect(new Set(ticks).size).toBe(ticks.length)
+  })
 })
 
 describe('zero-traffic empty state', () => {

@@ -68,6 +68,48 @@ func (s *Store) CommitFlush(records []MinuteRecord, now float64) {
 	s.flushPending = nil
 }
 
+// pruneMinuteBufferLocked drops the oldest minute bucket once the retention
+// window is exceeded. The caller holds s.mu. Dropping is counted and logged so
+// a long database outage is visible instead of silently losing statistics.
+func (s *Store) pruneMinuteBufferLocked(current int64) {
+	for len(s.minuteBuffer) > feedbackBufferMaxMinutes {
+		oldest := int64(-1)
+		for minute := range s.minuteBuffer {
+			if oldest < 0 || minute < oldest {
+				oldest = minute
+			}
+		}
+		if oldest < 0 || oldest == current {
+			return
+		}
+		bySource := s.minuteBuffer[oldest]
+		var droppedSuccess, droppedFailure int64
+		for _, counts := range bySource {
+			if counts.success == 0 && counts.failure == 0 {
+				continue
+			}
+			s.feedbackDropped++
+			s.feedbackDroppedSuccess += counts.success
+			s.feedbackDroppedFailure += counts.failure
+			droppedSuccess += counts.success
+			droppedFailure += counts.failure
+		}
+		delete(s.minuteBuffer, oldest)
+		if droppedSuccess != 0 || droppedFailure != 0 {
+			s.logger.Warn("feedback buffer retention exceeded; dropping the oldest minute",
+				"minute", oldest, "success", droppedSuccess, "failure", droppedFailure)
+		}
+	}
+}
+
+// BufferDropped reports the source-minute aggregates discarded by the
+// retention bound, with the success and failure counts they carried.
+func (s *Store) BufferDropped() (entries, success, failure int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.feedbackDropped, s.feedbackDroppedSuccess, s.feedbackDroppedFailure
+}
+
 // BufferStats reports the queued minute aggregates and the oldest one's age.
 func (s *Store) BufferStats(now float64) (entries int, oldestAge float64) {
 	s.mu.Lock()

@@ -100,9 +100,9 @@ func MarshalTOML(doc *Document) []byte {
 }
 
 // MigrateINI converts one legacy INI file to TOML. It refuses to overwrite
-// unless force is set, and verifies that the generated file parses before it
-// replaces anything.
-func MigrateINI(input, output string, force bool) (sections, keys int, err error) {
+// unless force is set, and validates the generated file with the same typed
+// loader the runtime uses before it atomically replaces anything.
+func MigrateINI(input, output, root string, force bool) (sections, keys int, err error) {
 	if strings.EqualFold(filepath.Ext(input), ".toml") {
 		return 0, 0, fmt.Errorf("%s is already TOML", input)
 	}
@@ -119,14 +119,42 @@ func MigrateINI(input, output string, force bool) (sections, keys int, err error
 		return 0, 0, err
 	}
 	data := MarshalTOML(doc)
-	if _, err := ParseTOML(data); err != nil {
-		return 0, 0, fmt.Errorf("generated TOML does not parse: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+	dir := filepath.Dir(output)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return 0, 0, err
 	}
-	if err := os.WriteFile(output, data, 0o600); err != nil {
+	file, err := os.CreateTemp(dir, filepath.Base(output)+".*.tmp")
+	if err != nil {
 		return 0, 0, err
+	}
+	tempPath := file.Name()
+	cleanup := func() {
+		file.Close()
+		os.Remove(tempPath)
+	}
+	if _, err := file.Write(data); err != nil {
+		cleanup()
+		return 0, 0, err
+	}
+	if err := file.Sync(); err != nil {
+		cleanup()
+		return 0, 0, err
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(tempPath)
+		return 0, 0, err
+	}
+	if _, err := Load(tempPath, root); err != nil {
+		os.Remove(tempPath)
+		return 0, 0, fmt.Errorf("generated TOML does not load: %w", err)
+	}
+	if err := os.Rename(tempPath, output); err != nil {
+		os.Remove(tempPath)
+		return 0, 0, err
+	}
+	if handle, err := os.Open(dir); err == nil {
+		_ = handle.Sync()
+		_ = handle.Close()
 	}
 	for _, section := range doc.Sections {
 		sections++

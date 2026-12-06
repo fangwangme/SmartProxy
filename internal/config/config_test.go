@@ -146,6 +146,8 @@ port = 1
 enabled = true
 [sources]
 predefined_sources = ["default", "insolvencydirect"]
+[validator]
+validation_targets = ["https://example.com/get?values=1,2"]
 [source_pool.fanqie]
 candidate_pool_size = 2000
 softmax_temperature = 30.5
@@ -167,6 +169,26 @@ softmax_temperature = 30.5
 	}
 	if temp, _ := doc.Get("source_pool.fanqie", "softmax_temperature"); temp != "30.5" {
 		t.Fatalf("fanqie softmax_temperature = %q, want 30.5", temp)
+	}
+	targets, ok := doc.List("validator", "validation_targets")
+	if !ok || len(targets) != 1 || targets[0] != "https://example.com/get?values=1,2" {
+		t.Fatalf("validation_targets = %v (ok=%v), want one element with its comma intact", targets, ok)
+	}
+}
+
+func TestLoadKeepsCommasInsideTOMLArrayElements(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	body := "[validator]\nvalidation_targets = [\"https://example.com/get?values=1,2\"]\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Validator.Targets) != 1 || cfg.Validator.Targets[0] != "https://example.com/get?values=1,2" {
+		t.Fatalf("validation targets = %v, want one element with its comma intact", cfg.Validator.Targets)
 	}
 }
 
@@ -212,7 +234,7 @@ candidate_pool_size = 10
 		t.Fatal(err)
 	}
 	output := filepath.Join(dir, "config.toml")
-	sections, keys, err := MigrateINI(input, output, false)
+	sections, keys, err := MigrateINI(input, output, dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,11 +260,40 @@ candidate_pool_size = 10
 	if size, _ := doc.Get("source_pool.default", "candidate_pool_size"); size != "10" {
 		t.Fatalf("source_pool.default candidate_pool_size = %q", size)
 	}
-	if _, _, err := MigrateINI(input, output, false); err == nil {
+	if _, _, err := MigrateINI(input, output, dir, false); err == nil {
 		t.Fatal("expected a second migration without --force to fail")
 	}
-	if _, _, err := MigrateINI(input, output, true); err != nil {
+	if _, _, err := MigrateINI(input, output, dir, true); err != nil {
 		t.Fatalf("forced migration: %v", err)
+	}
+}
+
+func TestMigrateINIValidatesBeforeReplacingTheOutput(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "config.ini")
+	if err := os.WriteFile(input, []byte("[server]\nport = not-a-number\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(output, []byte("keep me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := MigrateINI(input, output, dir, true); err == nil {
+		t.Fatal("a migration that fails typed validation reported success")
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "keep me\n" {
+		t.Fatalf("failed migration replaced the output with %q", data)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "config.toml.*.tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 0 {
+		t.Fatalf("failed migration left temporary files: %v", matches)
 	}
 }
 

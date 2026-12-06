@@ -485,3 +485,47 @@ func TestDedupRingStaysBoundedWhenIdsExpire(t *testing.T) {
 		t.Fatalf("dedup ring/map = %d/%d, want at most %d", ring, entries, params.DedupCap)
 	}
 }
+
+func TestFeedbackBufferDropsTheOldestMinutesBeyondRetention(t *testing.T) {
+	store, clock := testStore(t)
+	startMinute := int64(*clock) / 60
+	for offset := 0; offset <= feedbackBufferMaxMinutes; offset++ {
+		*clock = float64((startMinute + int64(offset)) * 60)
+		if result := feed(store, "source1", "192.0.2.10:8080", 100); result.Outcome != FeedbackAccepted {
+			t.Fatalf("minute %d: outcome = %v, want accepted", offset, result.Outcome)
+		}
+	}
+
+	entries, _ := store.BufferStats(*clock)
+	if entries != feedbackBufferMaxMinutes {
+		t.Fatalf("buffer entries = %d, want %d", entries, feedbackBufferMaxMinutes)
+	}
+	dropped, droppedSuccess, droppedFailure := store.BufferDropped()
+	if dropped != 1 || droppedSuccess != 1 || droppedFailure != 0 {
+		t.Fatalf("dropped = %d (%d success, %d failure), want 1 (1 success, 0 failure)",
+			dropped, droppedSuccess, droppedFailure)
+	}
+
+	// Drain the buffer: the dropped minute cannot reach the database, the
+	// retained minutes still can.
+	_, records := store.PrepareFlush(true, *clock)
+	for _, record := range records {
+		if record.Minute == startMinute {
+			t.Fatalf("flush still contains the dropped minute %d", startMinute)
+		}
+	}
+	if len(records) != feedbackBufferMaxMinutes {
+		t.Fatalf("flush records = %d, want %d", len(records), feedbackBufferMaxMinutes)
+	}
+
+	// A new minute past the bound prunes again and counts what it drops.
+	*clock += 60
+	if result := store.ProcessFeedback("source1", "192.0.2.10:8080", 4, nil, "", ""); result.Outcome != FeedbackAccepted {
+		t.Fatalf("outcome = %v, want accepted", result.Outcome)
+	}
+	dropped, droppedSuccess, droppedFailure = store.BufferDropped()
+	if dropped != 2 || droppedSuccess != 2 || droppedFailure != 0 {
+		t.Fatalf("dropped = %d (%d success, %d failure), want 2 (2 success, 0 failure)",
+			dropped, droppedSuccess, droppedFailure)
+	}
+}

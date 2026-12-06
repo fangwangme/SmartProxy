@@ -8,7 +8,7 @@ import (
 )
 
 func (c *Config) loadSources(r *reader) error {
-	rawSources := splitList(r.str("sources", "predefined_sources", "default"))
+	rawSources := r.list("sources", "predefined_sources", "default")
 	if len(rawSources) == 0 {
 		return fmt.Errorf("[sources] predefined_sources must not be empty")
 	}

@@ -208,7 +208,9 @@ The binary is `smartproxy <command> [--config PATH] [--debug] [--no-restore]`;
 with no command it prints help. The default config is `config/config.toml`, and
 `--config` must name a TOML file (except `config migrate`, whose input is the
 legacy INI). `config migrate` accepts `--output PATH` and `--force` when the
-target TOML already exists. `start` writes
+target TOML already exists; it validates the result with the runtime loader and
+replaces the target atomically, so a failed conversion leaves the old file
+untouched. `start` writes
 `.smart_proxy.pid` and refuses to replace a live foreign PID;
 `stop` verifies the PID belongs to this binary, sends `SIGTERM`, waits
 `shutdown_deadline_seconds + 2`, re-verifies, then `SIGKILL`s.
@@ -256,8 +258,11 @@ Metrics: `smartproxy_feedback_accepted_total{outcome=success|failure|unscored}`,
 `smartproxy_backup_duration_seconds`, `smartproxy_manager_lock_hold_seconds`,
 `smartproxy_plan_refresh_duration_seconds`,
 `smartproxy_scheduler_pending_jobs{job=...}`,
-`smartproxy_feedback_buffer_entries` and
-`smartproxy_feedback_buffer_oldest_age_seconds`.
+`smartproxy_feedback_buffer_entries`,
+`smartproxy_feedback_buffer_oldest_age_seconds`,
+`smartproxy_feedback_buffer_dropped_entries_total`,
+`smartproxy_feedback_buffer_dropped_success_total` and
+`smartproxy_feedback_buffer_dropped_failure_total`.
 
 ### Dashboard
 
@@ -317,8 +322,9 @@ older `.log` / `.log.gz` files are deleted. Background crash output goes to
 - `selection_strategy` (`softmax`), `softmax_temperature` (14),
   `selection_weight_floor`, `top_tier_load_percentage`: how the ranked slots
   are weighted. Options are `uniform`, `tiered`, `weighted` and `softmax`.
-  The old `weighted_selection_enabled` is accepted with a warning and selects
-  `tiered` when no explicit strategy is set.
+  The old `weighted_selection_enabled` is accepted with a warning; it only maps
+  a `uniform` strategy to `tiered` for legacy compatibility, and does not
+  override the default `softmax`.
 - `reliability_prior` (0.05), `reliability_slow_alpha` (0.12),
   `reliability_fast_alpha` (0.30), `reliability_decay_half_life_hours` (24):
   the scoring model.

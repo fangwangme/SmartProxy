@@ -19,6 +19,13 @@ func (m *App) runFetch(ctx context.Context, job *fetchJob) {
 
 	body, err := m.currentFetcher().Fetch(ctx, url)
 	if err != nil {
+		if ctx.Err() != nil {
+			// A reload replaced this job or shutdown cancelled it. That is not
+			// evidence about the source, so do not advance its failure count
+			// or backoff.
+			m.logger.Info("fetch cancelled", "source", job.Name)
+			return
+		}
 		m.fetchFailed(ctx, job, err)
 		return
 	}
@@ -42,14 +49,18 @@ func (m *App) runFetch(ctx context.Context, job *fetchJob) {
 	m.jobsMu.Lock()
 	job.failureCount = 0
 	job.nextRun = time.Now().Add(interval)
+	task := job.task
 	m.jobsMu.Unlock()
-	// Clear unconditionally: if a previous success could not reach the
-	// database, the stale row must not delay the first fetch after a restart.
-	clearCtx, cancel := context.WithTimeout(ctx, m.Config().Database.QueryTimeout)
-	if err := m.db.ClearSourceBackoff(clearCtx, job.Name); err != nil {
-		m.logger.Warn("could not clear proxy-source backoff state", "source", job.Name, "error", err)
+	if task == nil || m.scheduler.Current(task) {
+		// Clear unconditionally: if a previous success could not reach the
+		// database, the stale row must not delay the first fetch after a
+		// restart. A replaced task must not clear its replacement's backoff.
+		clearCtx, cancel := context.WithTimeout(ctx, m.Config().Database.QueryTimeout)
+		if err := m.db.ClearSourceBackoff(clearCtx, job.Name); err != nil {
+			m.logger.Warn("could not clear proxy-source backoff state", "source", job.Name, "error", err)
+		}
+		cancel()
 	}
-	cancel()
 
 	if committed > 0 {
 		// "Serves from the first fetch onward" is the fetch that commits, not
@@ -71,6 +82,13 @@ func (m *App) fetchFailed(ctx context.Context, job *fetchJob, fetchErr error) {
 	cfg := m.Config()
 	transient := fetcher.IsTransient(fetchErr)
 	m.jobsMu.Lock()
+	task := job.task
+	m.jobsMu.Unlock()
+	if task != nil && !m.scheduler.Current(task) {
+		m.logger.Info("ignoring failure from a replaced fetch job", "source", job.Name)
+		return
+	}
+	m.jobsMu.Lock()
 	job.failureCount++
 	failures := job.failureCount
 	backoff := fetcher.Backoff(fetcherConfig(cfg.Fetcher), failures, transient)
@@ -87,7 +105,7 @@ func (m *App) fetchFailed(ctx context.Context, job *fetchJob, fetchErr error) {
 		m.logger.Warn("could not persist proxy-source backoff state", "source", job.Name, "error", err)
 	}
 	cancel()
-	m.scheduler.SetNext(fetchTaskName(job.Name), nextAttempt)
+	m.scheduler.SetNextTask(task, nextAttempt)
 	m.logger.Warn("proxy source fetch failed; backing off",
 		"source", job.Name, "failures", failures, "transient", transient,
 		"backoff_s", backoff.Seconds(), "error", fetchErr)

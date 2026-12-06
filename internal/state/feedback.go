@@ -78,6 +78,7 @@ func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float
 	if counts == nil {
 		counts = map[string]*minuteCounts{}
 		s.minuteBuffer[minute] = counts
+		s.pruneMinuteBufferLocked(minute)
 	}
 	sourceCounts := counts[source]
 	if sourceCounts == nil {

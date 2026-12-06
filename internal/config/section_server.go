@@ -50,14 +50,14 @@ func (c *Config) loadServer(r *reader) error {
 	}
 	c.Server.ReadinessFlushMaxAge = time.Duration(flushAge * float64(time.Second))
 
-	allowedRaw := r.str("server", "allowed_ips", "")
-	if allowedRaw == "" {
+	allowed := r.list("server", "allowed_ips", "")
+	if len(allowed) == 0 {
 		if legacy := r.str("server", "allowed_dashboard_ips", ""); legacy != "" {
 			r.warn("[server] allowed_dashboard_ips is deprecated; use allowed_ips.")
-			allowedRaw = legacy
+			allowed = splitList(legacy)
 		}
 	}
-	c.Server.AllowedIPs, err = parseIPList("server", "allowed_ips", splitList(allowedRaw))
+	c.Server.AllowedIPs, err = parseIPList("server", "allowed_ips", allowed)
 	if err != nil {
 		return err
 	}
@@ -65,11 +65,11 @@ func (c *Config) loadServer(r *reader) error {
 	if err != nil {
 		return err
 	}
-	c.Server.TrustedProxyIPs, err = parseIPList("server", "trusted_proxy_ips", splitList(r.str("server", "trusted_proxy_ips", "")))
+	c.Server.TrustedProxyIPs, err = parseIPList("server", "trusted_proxy_ips", r.list("server", "trusted_proxy_ips", ""))
 	if err != nil {
 		return err
 	}
-	c.Server.CORSAllowedOrigins = splitList(r.str("server", "cors_allowed_origins", ""))
+	c.Server.CORSAllowedOrigins = r.list("server", "cors_allowed_origins", "")
 	return nil
 }
 
