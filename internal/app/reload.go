@@ -252,6 +252,9 @@ func overrideSummary(cfg *config.Config) map[string]map[string]any {
 		if override.SoftmaxTemperature != nil {
 			values["softmax_temperature"] = *override.SoftmaxTemperature
 		}
+		if override.SupportsSocks != nil {
+			values["supports_socks"] = *override.SupportsSocks
+		}
 		result[source] = values
 	}
 	return result

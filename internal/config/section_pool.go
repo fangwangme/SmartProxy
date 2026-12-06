@@ -86,6 +86,9 @@ func (c *Config) loadSourcePool(r *reader) error {
 	if c.SourcePool.ExplorationSlots, err = r.intVal("source_pool", "exploration_slots", DefaultExplorationSlots, 0, 0); err != nil {
 		return err
 	}
+	if c.SourcePool.SupportsSocks, err = r.boolVal("source_pool", "supports_socks", DefaultSupportsSocks); err != nil {
+		return err
+	}
 	inflight, err := r.floatVal("source_pool", "proxy_inflight_timeout_seconds", DefaultProxyInflightTimeoutSeconds, 0.1, math.MaxFloat64)
 	if err != nil {
 		return err
@@ -202,6 +205,12 @@ func loadOverrides(r *reader, predefined []string) (map[string]PoolOverride, err
 					return nil, err
 				}
 				override.SoftmaxTemperature = &value
+			case "supports_socks":
+				value, err := r.boolVal(section, key, DefaultSupportsSocks)
+				if err != nil {
+					return nil, err
+				}
+				override.SupportsSocks = &value
 			default:
 				return nil, fmt.Errorf("[%s] %s is not a per-source setting", section, key)
 			}

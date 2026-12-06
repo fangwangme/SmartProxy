@@ -87,6 +87,8 @@ Optional: tune a specific source's pool width or exploration rate by adding a
 candidate_pool_size = 1000
 exploration_slots = 100
 softmax_temperature = 30.0
+# Set false when this source's clients cannot use SOCKS proxies.
+supports_socks = false
 ```
 
 Every key and its default value are documented in

@@ -145,7 +145,7 @@ func TestPremiumSourceTieIsDeterministic(t *testing.T) {
 	}
 	active := map[string]struct{}{proxy: {}}
 	for attempt := 0; attempt < 20; attempt++ {
-		entries := BuildPremiumList(stats, active, 1, 5, 10)
+		entries := BuildPremiumList(stats, active, 1, 5, 10, domain.Shape{})
 		if len(entries) != 1 || entries[0].Source != "alpha" {
 			t.Fatalf("premium entry = %+v, want the lexicographically first source", entries)
 		}

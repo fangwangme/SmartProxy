@@ -195,6 +195,7 @@ func storeParams(cfg *config.Config) state.Params {
 }
 
 func domainShape(cfg *config.Config) domain.Shape {
+	supportsSocks := cfg.SourcePool.SupportsSocks
 	return domain.Shape{
 		CandidatePoolSize:     cfg.SourcePool.CandidatePoolSize,
 		ExplorationSlots:      cfg.SourcePool.ExplorationSlots,
@@ -202,6 +203,7 @@ func domainShape(cfg *config.Config) domain.Shape {
 		SelectionStrategy:     cfg.SourcePool.SelectionStrategy,
 		SelectionWeightFloor:  cfg.SourcePool.SelectionWeightFloor,
 		TopTierLoadPercentage: cfg.SourcePool.TopTierLoadPercentage,
+		SupportsSocks:         &supportsSocks,
 		Overrides:             routingOverrides(cfg),
 	}
 }
@@ -213,6 +215,7 @@ func routingOverrides(cfg *config.Config) map[string]domain.Override {
 			CandidatePoolSize:  value.CandidatePoolSize,
 			ExplorationSlots:   value.ExplorationSlots,
 			SoftmaxTemperature: value.SoftmaxTemperature,
+			SupportsSocks:      value.SupportsSocks,
 		}
 	}
 	return overrides
