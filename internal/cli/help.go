@@ -30,9 +30,8 @@ Commands:
 
 The default configuration is config/config.toml. INI files are not read by the
 service; config migrate converts one offline. The database schema is installed
-by running config/database_setup.sql. The file
-is idempotent: on an existing database it applies added columns and indexes in
-place. The binary never changes the schema; only a destructive release (marked
-in the CHANGELOG) needs a drop and recreate.
+or upgraded in place by running config/database_setup.sql (idempotent; the
+binary never modifies the schema, and only a destructive release marked in the
+CHANGELOG requires a drop and recreate).
 `)
 }

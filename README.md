@@ -1,90 +1,89 @@
 # SmartProxy
 
-SmartProxy runs a pool of free proxies for scrapers. It fetches proxy lists,
-checks which proxies are alive, hands them out per use case ("source"), and
-learns from the scrapers' feedback which proxies actually work for that source.
+SmartProxy maintains a pool of free proxies for scrapers. It fetches proxy
+lists, checks proxy liveness, hands proxies out per use case ("source"), and
+learns from client feedback which proxies actually work for each source.
 
-Since v3.3.9 the service is a single Go binary. The React dashboard, the TOML
-config format, the HTTP API, the feedback protocol and the
-`scoring_version = 2` JSON backup format are the contract.
-
-- **Always answers.** `/get-proxy` returns a proxy whenever the database holds
+- **Always answers.** `/get-proxy` returns a proxy whenever PostgreSQL holds
   any, including on a cold start with nothing validated or scored yet.
-- **Learns per source.** The same proxy can be good for one target site and
-  blocked by another. Each source keeps its own scores.
+- **Learns per source.** Each source maintains independent proxy scores.
 - **Concentrates on what works.** Traffic is drawn by score, with a fixed share
-  kept for trying newcomers and proxies that may have recovered.
+  reserved for trying newcomers and proxies that may have recovered.
 
 ## How it works
 
 1. **Fetch.** Each `[proxy_source_*]` list is downloaded on its own interval
-   and stored in PostgreSQL. The first fetch makes its rows servable
-   immediately.
+   and stored in PostgreSQL. Fetched rows become servable as soon as they
+   commit.
 2. **Validate.** A background cycle checks proxies against
    `validation_targets` (HTTPS by default), splitting its budget between
-   never-checked proxies and re-checks of live ones. The result is `is_active`.
-   It decides only what is tried first, never what may be served. Failed
-   proxies are re-checked on an exponential backoff that does not advance while
-   the targets themselves are unhealthy.
+   never-checked proxies and live re-checks. The result is `is_active` — a
+   tie-breaking signal, never an admission gate. Failed proxies back off
+   exponentially, and the backoff does not advance while the targets themselves
+   are unhealthy.
 3. **Score.** Every `/feedback` report updates the proxy's score for that
-   source: `score = 100 × min(slow, fast)`, two moving averages that start at a
-   5% prior. Scores drift back toward the prior over time (24 h half-life).
+   source: `score = 100 × min(slow, fast)`, two moving averages starting at a
+   5% prior and decaying back toward it over time (24 h half-life).
 4. **Select.** Each source keeps a candidate pool of 300 proxies, rebuilt every
-   60 s: 270 ranked by current score and 30 exploration slots that rotate over
-   everything else, longest-untried first. A small pool keeps a proportional
-   exploration share. A handout comes from the exploration slots 10% of the
-   time, chosen at random, and otherwise from the ranked slots weighted by
-   score (softmax).
+   60 s: 270 ranked by current score and 30 exploration slots rotating over
+   everything else, longest-untried first (scaled proportionally in smaller
+   pools). Handouts draw uniformly from exploration 10% of the time and
+   otherwise from the ranked slots weighted by score (softmax).
 
-Scores live in memory and are saved to a compact JSON backup every five minutes
-and on shutdown. On startup the backup is restored if it is at most 12 hours
-old; otherwise every proxy starts again from the prior.
+Scores live in memory and are saved to a compact JSON backup (`scoring_version
+= 2`) every five minutes and on shutdown. On startup the backup is restored if
+its recorded timestamp is at most 12 hours old; otherwise proxies start from
+the prior.
 
-The design and the reasons behind it are in
+Design rationale and scoring rules are in
 [docs/specs/proxy-quality-scoring.md](docs/specs/proxy-quality-scoring.md);
-the HTTP surface, scheduler, shutdown, CLI, logging and the v3.3.8
-compatibility matrix are in
+runtime behavior, HTTP hardening, and the v3.3.8 compatibility matrix are in
 [docs/specs/service-runtime.md](docs/specs/service-runtime.md).
 
 ## Quick start
 
-Requirements: Go 1.26+, PostgreSQL, and Bun for the dashboard. The project is
-distributed as source only: clone it, build it, and run the binary from the
-checkout. There is no release binary, installer, systemd unit, or launchd plist.
+Requirements: **Go 1.26+**, **PostgreSQL**, and **Bun** (for the dashboard).
 
 ```bash
 go build -o smartproxy ./cmd/smartproxy
 
-cp config/config.example.toml config/config.toml   # then set [database], port, allowed_ips
+cp config/config.example.toml config/config.toml   # set [database], port, allowed_ips
 
-# First-time database setup (create role, database, and load schema):
+# First-time database setup (create role, database, and schema):
 sudo -u postgres createuser -P <user>              # on macOS: createuser -P <user>
 sudo -u postgres createdb -O <user> <db>           # on macOS: createdb -O <user> <db>
 psql -h localhost -U <user> -d <db> -f config/database_setup.sql
 
-(cd dashboard && bun install && bun run build)     # dashboard served at /
-./smartproxy serve                                 # foreground; or `./smartproxy start` to detach
+(cd dashboard && bun install && bun run build)     # builds .local/dist for /
+./smartproxy serve                                 # foreground; or `./smartproxy start`
 ```
 
-The service listens on port 6942 by default. The dashboard is at
-`http://localhost:6942/` once it has been built. `./smartproxy help` prints
-every command. The binary locates the checkout from its own path or the
-working directory; set `SMARTPROXY_ROOT` if you move it outside the checkout.
+The service listens on port `6942` by default, with the dashboard at
+`http://localhost:6942/`. The binary locates the checkout from its own path or
+the working directory; set `SMARTPROXY_ROOT` if you move it elsewhere.
 
-**Database schema.** `config/database_setup.sql` is the only schema definition.
-It is idempotent and incremental: run it on an empty database to create the
-schema, or on an existing database to apply the current release's added columns
-and indexes in place, keeping the data. There is no migration table and the
-binary never changes the schema; it refuses to start when the required columns
-or tables are missing and names this file. Only a release whose CHANGELOG marks
-the change as destructive requires dropping the database (or `dropdb`/`createdb`)
-and running the file again; then stored proxies and minute statistics start
-over, while scores survive in the JSON backup.
+**Database schema.** `config/database_setup.sql` is idempotent and incremental:
+run it on an empty database to initialize the schema, or on an existing one to
+apply additive columns and indexes in place. The binary never modifies the
+schema and refuses to start if required tables or columns are missing. Only
+releases marked destructive in [CHANGELOG.md](CHANGELOG.md) require dropping
+and recreating the database (reputation survives in the JSON backup).
 
-**Test environment.** A run from a git worktree is the test version: its
-version string ends in ` (test)`, it refuses to start against the production
-database, and AGENTS.md "Test Environment" describes the throwaway PostgreSQL
-cluster, the test config and the guard.
+### Upgrading from v3.3.8
+
+v3.3.9 replaces the Python service with a single Go binary and switches
+configuration from INI to TOML:
+
+```bash
+go build -o smartproxy ./cmd/smartproxy
+./smartproxy config migrate                        # config/config.ini -> config/config.toml
+psql -h localhost -U <user> -d <db> -f config/database_setup.sql
+(cd dashboard && bun install && bun run build)
+./smartproxy start
+```
+
+Inspect the generated `config/config.toml` and run `./smartproxy doctor` before
+starting. Existing v3.3.8 JSON backups restore directly.
 
 ## Client integration
 
@@ -93,10 +92,6 @@ One handout, one report:
 1. `GET /get-proxy?source=<name>` returns a proxy and a `handout_id`.
 2. Use it for one task.
 3. `POST /feedback` with the outcome and, optionally, the `handout_id`.
-
-Echoing the id lets the service tell a duplicate report from a first one and
-refuse an id that names another source or proxy. A report without it behaves as
-before.
 
 ```python
 import time, requests
@@ -113,7 +108,7 @@ try:
     page.raise_for_status()
     status = 100 if parse(page.text) else 7     # fetched / fetched but no data
 except Exception:
-    status = 4                                  # the request failed
+    status = 4                                  # request failed
 
 requests.post(f"{BASE}/feedback", timeout=5, json={
     "source": handout["source"],
@@ -126,28 +121,28 @@ requests.post(f"{BASE}/feedback", timeout=5, json={
 
 ### GET /get-proxy
 
-| Parameter | |
+| Parameter | Description |
 |---|---|
-| `source` (required) | One of `[sources] predefined_sources`. An unknown name is served from `default_source`. |
+| `source` (required) | One of `[sources] predefined_sources`. Unknown names are served from `default_source`. |
 
 ```json
 {"http": "http://192.0.2.10:8080", "https": "http://192.0.2.10:8080", "protocol": "http", "source": "insolvencydirect", "handout_id": "..."}
 ```
 
-- `https` is the same proxy URL, provided so the response can be used directly
-  as a `requests` proxies dict.
+- `https` repeats the proxy URL so the response works directly as a `requests`
+  proxies dict.
 - Send `source` back unchanged in `/feedback`.
-- `404` means the `proxies` table is empty. It never means quality is low.
+- `404` means the `proxies` table is empty, never that quality is low.
 
 ### POST /feedback
 
-| Field | |
+| Field | Description |
 |---|---|
 | `source` (string, required) | The `source` from the handout, at most 50 characters. |
 | `proxy` (string, required) | The proxy URL as handed out. |
-| `status` (integer, required) | The outcome. See the table below. |
-| `response_time_ms` (number, optional) | Recorded for diagnostics only; it never affects scoring. Must be finite, ≥ 0 and ≤ `max_feedback_latency_ms` (default one day). |
-| `failure_kind` (string, optional) | `timeout`, `proxy_error`, `dead`, `blocked`, `slow` or `content_error`. `dead` applies the failure to every source that tracks the proxy. |
+| `status` (integer, required) | Task outcome (see table below). |
+| `response_time_ms` (number, optional) | Diagnostics only; never affects scoring. Finite, ≥ 0, ≤ `max_feedback_latency_ms` (default 1 day), truncated to whole ms. |
+| `failure_kind` (string, optional) | `timeout`, `proxy_error`, `dead`, `blocked`, `slow`, or `content_error`. `dead` applies the failure to every source tracking the proxy (skipping paused sources). |
 | `handout_id` (string, optional) | The id from the handout. |
 
 **Status codes**
@@ -155,239 +150,189 @@ requests.post(f"{BASE}/feedback", timeout=5, json={
 | `status` | Meaning | Scored as |
 |---|---|---|
 | `100` | Page fetched and parsed. | success |
-| `7` | Page fetched, but the expected data was missing. The proxy did its job. | success |
-| `4` | The request failed: connection, timeout, proxy, TLS or non-2xx error. | failure |
-| anything else | Not part of the protocol (for example `0`, `1`/`2`/`3`, `10`, `200`). | **not scored** |
+| `7` | Page fetched, expected data missing (the proxy delivered). | success |
+| `4` | Request failed (connection, timeout, proxy/TLS, non-2xx). | failure |
+| anything else | Outside the protocol (e.g. `0`, `1`–`3`, `10`, `200`). | **not scored** |
 
-A status outside the protocol is still accepted. The response is
-`{"message": "Feedback received; status not scored.", "scored": false, ...}`.
-The handout is closed, the proxy's score and the statistics are left
-unchanged, and the report is counted in
+An unknown status is still accepted (`{"message": "Feedback received; status
+not scored.", "scored": false, ...}`): it closes the handout, leaves scores and
+minute statistics unchanged, and increments
 `smartproxy_feedback_accepted_total{outcome="unscored"}`.
 
-A `handout_id` already reported answers
-`{"message": "Feedback already processed.", "duplicate": true}` and scores
-nothing. An id that names another source or proxy is `400` and scores nothing.
-An unknown id (expired, evicted, or from before a restart) is treated as a
-first report and counted in `smartproxy_feedback_unmatched_total`.
+**Handout matching**
 
-The service records what the client reports and does not check it. A report
-that arrives with no outstanding handout (a duplicate, a report later than
-`proxy_inflight_timeout_seconds`, or a wrong `source`) is still scored, and is
-counted in `smartproxy_feedback_unmatched_total` for scored and unscored
-statuses alike.
+- **With `handout_id`**: a repeated report answers
+  `{"message": "Feedback already processed.", "duplicate": true}` and scores
+  nothing; an id naming a different source or proxy returns `400` and scores
+  nothing; an unknown/expired id is scored normally and counted as unmatched.
+- **Without `handout_id`**: closes the oldest unexpired lease for that
+  `(source, proxy)`. Any report with no open lease (duplicate, late past
+  `proxy_inflight_timeout_seconds`, or wrong source) is still scored and
+  counted in `smartproxy_feedback_unmatched_total` (for both scored and
+  unscored statuses).
 
 ### GET /get-premium-proxy
 
-Returns one of the best proxies across all sources, for callers that would
-rather get nothing than an unproven proxy. A proxy qualifies when it passed
-its last validation, has at least `premium_min_usage_count` (50) reports, and
-scores above the prior. `404` when none qualifies. This endpoint is opt-in
-and, unlike `/get-proxy`, filters by design.
+Returns one of the top active proxies across all sources for callers that
+prefer `404` over an unproven proxy. Qualifying requires `is_active = true`, at
+least `premium_min_usage_count` (50) reports, and a score above the prior.
 
 ## Operations
 
 ### CLI
 
 ```bash
-./smartproxy serve                   # foreground
-./smartproxy start                   # background; logs to .local/logs/
-./smartproxy stop                    # SIGTERM; the service writes exactly one final backup
-./smartproxy restart
-./smartproxy status
-./smartproxy logs                    # bare follows; -n N prints recent lines
-./smartproxy backup                  # write the score backup now
-./smartproxy reload                  # hot reload config and proxy sources
-./smartproxy doctor                  # config, database/schema, dashboard, backup, port
-./smartproxy config migrate           # legacy config.ini -> config.toml (one shot)
-./smartproxy version
+./smartproxy serve                   # run in the foreground
+./smartproxy start                   # detach; logs to .local/logs/
+./smartproxy stop                    # SIGTERM; writes one final backup
+./smartproxy restart                 # stop, then start
+./smartproxy status                  # PID, uptime, URL, logs, /health summary
+./smartproxy logs                    # follow today's log (-n N prints tail and exits)
+./smartproxy backup                  # trigger /backup-stats now
+./smartproxy reload                  # hot reload config and sources (/reload-sources)
+./smartproxy doctor                  # check config, DB/schema, dashboard, backup, port
+./smartproxy config migrate          # convert legacy config.ini to config.toml
+./smartproxy version                 # print version (appends " (test)" in a worktree)
 ./smartproxy help
 ```
 
-The binary is `smartproxy <command> [--config PATH] [--debug] [--no-restore]`;
-with no command it prints help. The default config is `config/config.toml`, and
-`--config` must name a TOML file (except `config migrate`, whose input is the
-legacy INI). `config migrate` accepts `--output PATH` and `--force` when the
-target TOML already exists; it validates the result with the runtime loader and
-replaces the target atomically, so a failed conversion leaves the old file
-untouched. `start` writes
-`.smart_proxy.pid` and refuses to replace a live foreign PID;
-`stop` verifies the PID belongs to this binary, sends `SIGTERM`, waits
-`shutdown_deadline_seconds + 2`, re-verifies, then `SIGKILL`s.
+Common flags: `--config PATH` (default `config/config.toml`), `--debug`, and
+`--no-restore` (skips restore and writes to a `.no-restore` sibling backup for
+experiments). `config migrate` also accepts `--output PATH` and `--force`; it
+validates the output with the runtime loader and replaces the target
+atomically.
 
-`start --debug` enables debug logging. `start --no-restore` skips the score
-restore and writes to a separate `.no-restore` backup file, for experiments
-only. The service is one process: leases and scores are in-process state, so do
-not run several copies. The built-in `start`/`stop` are the lifecycle manager;
-the repository ships no systemd unit or launchd plist.
+`start` writes `.smart_proxy.pid` (refusing to overwrite a live foreign PID);
+`stop` verifies PID ownership, sends `SIGTERM`, waits
+`shutdown_deadline_seconds + 2`, re-verifies ownership, and sends `SIGKILL` if
+needed. Run only one process per deployment — leases and scores live in
+process memory.
 
-### Internal endpoints
+### Internal & status endpoints
 
-These are localhost-only. They also refuse any request that carries a
-forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
-`X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`,
-`X-Forwarded-By`), so call them directly on the service port, never through a
-reverse proxy. Browsers are refused too: any request carrying `Origin` or
-`Sec-Fetch-Site: cross-site` gets `403` on these routes and on `POST /feedback`.
+Internal endpoints are localhost-only and reject any request carrying
+forwarding headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`,
+`X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, `X-Forwarded-By`).
+Call them directly on the service port, never through a reverse proxy. Requests
+carrying `Origin` or `Sec-Fetch-Site: cross-site` are rejected with `403` on
+internal routes and `POST /feedback`.
 
-| Endpoint | |
-|---|---|
-| `GET /live` | The process is serving HTTP. |
-| `GET /ready` | `200` when the database, scheduler, latest validation batch, feedback flush and usable pool are all healthy, otherwise `503`. |
-| `GET /health` | `/ready` plus pool counts and `version`; `200` healthy or `503` degraded. |
-| `GET /metrics` | Prometheus text. See below. |
-| `POST /reload-sources` | Re-reads `config.toml` and applies it atomically. Unchanged fetch jobs keep their schedules; new or changed sources re-fetch at once. Triggerable via `./smartproxy reload`. |
-| `POST /backup-stats` | Writes the score backup now. |
+| Endpoint | Access | Description |
+|---|---|---|
+| `GET /live` | internal | Process is serving HTTP. |
+| `GET /ready` | internal | `200` when DB, scheduler, validation, feedback flush, and usable pool are healthy; else `503`. |
+| `GET /health` | internal | `/ready` plus pool counts and `version` (`200` healthy / `503` degraded). |
+| `GET /metrics` | internal | Prometheus text exposition. |
+| `POST /reload-sources` | internal | Atomically reloads `config.toml`; unchanged fetch jobs keep their schedules. |
+| `POST /backup-stats` | internal | Writes the score backup immediately. |
+| `GET /api/status` | external | Read-only operational view: `version`, pool counts, `is_validating`, outage guards, `unmatched_feedback_total`. |
 
-`GET /api/status` is the read-only operational view: `version`, active,
-reserve and premium counts, `is_validating`, each source's outage-guard state,
-and `unmatched_feedback_total`.
+CORS headers are emitted only on `/api/*` for origins listed in
+`[server] cors_allowed_origins` (empty by default; never `*`).
 
-CORS headers are sent only on `/api/*`, and only for an `Origin` listed in
-`[server] cors_allowed_origins` (empty by default). The dashboard is
-same-origin and needs none. No route answers `Access-Control-Allow-Origin: *`.
+**Prometheus metrics**
 
-Metrics: `smartproxy_feedback_accepted_total{outcome=success|failure|unscored}`,
-`smartproxy_feedback_unmatched_total`, `smartproxy_feedback_duplicate_total`,
-`smartproxy_feedback_mismatch_total`,
-`smartproxy_feedback_dedup_evictions_total`, `smartproxy_success_rate_percent`,
-`smartproxy_active_proxies`, `smartproxy_premium_proxies`,
-`smartproxy_reserve_proxies`, `smartproxy_sources_total`,
-`smartproxy_is_validating`, `smartproxy_source_outage_guard_active` and
-`..._paused_updates_total`, `smartproxy_validation_target_failures_total`,
-`smartproxy_backup_duration_seconds`, `smartproxy_manager_lock_hold_seconds`,
-`smartproxy_plan_refresh_duration_seconds`,
-`smartproxy_scheduler_pending_jobs{job=...}`,
-`smartproxy_feedback_buffer_entries`,
-`smartproxy_feedback_buffer_oldest_age_seconds`,
-`smartproxy_feedback_buffer_dropped_entries_total`,
-`smartproxy_feedback_buffer_dropped_success_total` and
-`smartproxy_feedback_buffer_dropped_failure_total`.
+- **Pool**: `smartproxy_active_proxies`, `smartproxy_reserve_proxies`,
+  `smartproxy_premium_proxies`, `smartproxy_sources_total`,
+  `smartproxy_is_validating`
+- **Feedback**: `smartproxy_feedback_accepted_total{outcome=success|failure|unscored}`,
+  `smartproxy_success_rate_percent`, `smartproxy_feedback_unmatched_total`,
+  `smartproxy_feedback_duplicate_total`, `smartproxy_feedback_mismatch_total`,
+  `smartproxy_feedback_dedup_evictions_total`
+- **Outage & validation**: `smartproxy_source_outage_guard_active`,
+  `smartproxy_source_outage_guard_paused_updates_total`,
+  `smartproxy_validation_target_failures_total`
+- **Runtime & buffer**: `smartproxy_backup_duration_seconds`,
+  `smartproxy_manager_lock_hold_seconds`,
+  `smartproxy_plan_refresh_duration_seconds`,
+  `smartproxy_scheduler_pending_jobs{job=...}`,
+  `smartproxy_feedback_buffer_entries`,
+  `smartproxy_feedback_buffer_oldest_age_seconds`,
+  `smartproxy_feedback_buffer_dropped_{entries,success,failure}_total`
 
 ### Dashboard
 
-`/` serves the dashboard: success rate (solid line) and request volume (dashed
-line) per source, for one day at a time. It reads `/api/sources` (a cache, never
-`503`) and `/api/stats/*`, which answer `503` when PostgreSQL is unavailable
-rather than reporting zeros. A day with no traffic renders "No traffic
-recorded". The build lives in `.local/dist`, which is git-ignored, so every
-checkout needs its own `bun run build`. Development: see
-[dashboard/README.md](dashboard/README.md).
+`/` serves the React dashboard from `.local/dist`: success rate (solid line)
+and request volume (dashed line) per source, one day at a time. It reads
+`/api/sources` (cached, never `503`) and `/api/stats/*` (`503` when PostgreSQL
+is unavailable). See [dashboard/README.md](dashboard/README.md) for frontend
+development.
 
 ## Configuration
 
-Everything is in `config/config.toml`. `config/config.example.toml` is the
-reference: every key, its default, and a comment. Settings are TOML tables and
-scalars; list keys (`predefined_sources`, `allowed_ips`,
-`trusted_proxy_ips`, `cors_allowed_origins`, `validation_targets`) accept a
-TOML array, while a comma-separated string is still accepted for convenience.
-The service reads TOML only. An existing INI deployment is converted once with
-`./smartproxy config migrate` (or `--config`/`--output` for another path); the
-service then starts from `config/config.toml`. The keys that matter most:
+The service reads `config/config.toml` (TOML only).
+[config/config.example.toml](config/config.example.toml) documents every key
+and its code default; startup and `doctor` report config drift against it. List
+keys (`predefined_sources`, `allowed_ips`, `trusted_proxy_ips`,
+`cors_allowed_origins`, `validation_targets`) accept TOML arrays or
+comma-separated strings.
 
-**`[server]`**
-- `port` (6942) and `connection_limit` (1000): restart-only.
+**Restart-only settings** (all other settings hot-reload via `./smartproxy reload`):
+`[server]` `port`, `connection_limit`; `[database]` connection & pool size
+(`host`, `port`, `dbname`, `user`, `password`, `min_connections`,
+`max_connections`); `[logging]` `log_dir`, `log_file_base_name`,
+`log_retention_days`; `[source_pool]` `proxy_inflight_timeout_seconds`;
+`[backup]` `stats_restore_max_age_hours`.
+
+Key sections:
+
+- **`[server]`**: `port` (6942), `connection_limit` (1000), `allowed_ips`,
+  `trust_proxy_headers` / `trusted_proxy_ips`, `cors_allowed_origins`,
+  `shutdown_deadline_seconds` (20), and `readiness_*` thresholds
+  (`readiness_validation_max_age_seconds` default 2400 must exceed
+  `validation_window_minutes + validation_interval_seconds`). Legacy
   `production_threads` and `background_workers` are accepted with deprecation
-  warnings and ignored; the Go scheduler sizes itself.
-- `allowed_ips`: remote addresses allowed to use the API and dashboard.
-  Localhost is always allowed.
-- `trust_proxy_headers` and `trusted_proxy_ips`: honour `X-Forwarded-For`
-  only from these peers.
-- `cors_allowed_origins`: origins allowed to read `/api/*` cross-origin.
-- `shutdown_deadline_seconds`: the time allowed to drain, back up and flush on
-  stop.
-- `readiness_*`: thresholds for `/ready`. `readiness_validation_max_age_seconds`
-  (2400) must exceed `validation_window_minutes` plus
-  `validation_interval_seconds`.
-
-**`[database]`**: connection settings and pool size; restart-only.
-`query_timeout_seconds` (15) bounds every query; `write_max_retries` and
-`write_retry_base_ms` retry serialization failures and deadlocks.
-
-**`[logging]`**: `log_dir` (`./.local/logs`), `log_file_base_name`, and
-`log_retention_days` (3); restart-only. Completed daily files are gzipped and
-older `.log` / `.log.gz` files are deleted. Background crash output goes to
-`smartproxy.stderr.log`, which rotates to `.1` at 10 MiB and keeps one backup.
-
-**`[sources]`**
-- `predefined_sources`: the source names clients may request.
-- `default_source`: the source that serves unknown names.
-
-**`[source_pool]`: routing and scoring**
-- `candidate_pool_size` (300), `pool_refresh_seconds` (60),
-  `exploration_slots` (30): pool size, rebuild interval, and the rotating
-  slots. Exploration gets `exploration_slots / candidate_pool_size` of
-  handouts; a pool smaller than `candidate_pool_size` keeps a proportional,
-  non-zero share. No value of these can stop the pool from serving.
-- `selection_strategy` (`softmax`), `softmax_temperature` (14),
-  `selection_weight_floor`, `top_tier_load_percentage`: how the ranked slots
-  are weighted. Options are `uniform`, `tiered`, `weighted` and `softmax`.
-  The old `weighted_selection_enabled` is accepted with a warning; it only maps
-  a `uniform` strategy to `tiered` for legacy compatibility, and does not
-  override the default `softmax`.
-- `reliability_prior` (0.05), `reliability_slow_alpha` (0.12),
-  `reliability_fast_alpha` (0.30), `reliability_decay_half_life_hours` (24):
-  the scoring model.
-- `proxy_inflight_timeout_seconds` (120): how long a handout waits for its
-  report before it is closed; restart-only.
-- `premium_pool_size` and `premium_min_usage_count`: the premium endpoint.
-- `outage_guard_*`: pauses score updates for a source when nearly every proxy
-  fails at once, which points to the target site or the client rather than the
-  proxies.
-- `max_pool_size`, `top_tier_size`, `stats_pool_max_multiplier`: bound the
-  reported tier lists and the retained history of dead proxies.
-
-**`[source_pool.<source>]`: per-source overrides**
-- Overrides `candidate_pool_size`, `exploration_slots`, and `softmax_temperature`
-  for a specific target source. Unspecified keys and sources without a section
-  retain the `[source_pool]` values.
-- `<source>` must be declared in `[sources] predefined_sources`; an unknown
-  source name, an unrecognized key, or an out-of-range value fails the load
-  (startup raises; `/reload-sources` keeps the running config).
-
-**`[validator]`**
-- `validation_target` and `validation_targets`: absolute HTTP(S) URLs. The
-  default is `https://httpbin.org/get`; through a CONNECT tunnel
-  `anonymity_level` is left empty.
-- `validation_workers` (200), `validation_batch_limit`,
-  `validation_new_proxy_ratio`, `validation_supplement_threshold` (500):
-  concurrency, cycle size, the share for never-checked proxies, and the
-  threshold below which recent failures supplement a cycle.
-- `validation_window_minutes`, `max_validations_per_window` and
-  `failed_backoff_max_hours` (24; 0 disables): re-check cadence and the
-  exponential backoff for failures.
-- `validation_connect_timeout_s` (2.5) and
-  `validation_tls_insecure_skip_verify` (false).
-
-**`[scheduler]`**: intervals for validation, stats flush and source refresh.
-
-**`[fetcher]`**: connect/total timeouts, retries and backoff. A transient
-failure backs off up to 300 s; a permanent one (for example a 404) backs off up
-to 1800 s. A response larger than `max_response_bytes` (20 MiB) is a failure,
-never a truncated success. Downloads honour `http_proxy`, `https_proxy` and
-`no_proxy`; the validator never does.
-
-**`[backup]`**: `stats_backup_interval_seconds` (300), `stats_backup_path`,
-and `stats_restore_max_age_hours` (12). The age is read from the timestamp
-inside the file, never from its mtime.
-
-**`[proxy_source_<name>]`**: `url`, `update_interval_minutes`, and
-`default_protocol` for lines that are a bare `ip:port`. Hostnames are not
-accepted; IPv6 addresses are stored bracketed.
+  warnings and ignored.
+- **`[database]`**: connection info, pool bounds, `query_timeout_seconds` (15),
+  and conflict retry settings (`write_max_retries`, `write_retry_base_ms`).
+- **`[logging]`**: `log_dir` (`./.local/logs`), `log_file_base_name` (`proxy`),
+  `log_retention_days` (3, including today). Completed daily files are gzipped;
+  background stderr goes to `smartproxy.stderr.log` (rotates to `.1` at 10 MiB).
+- **`[sources]`**: `predefined_sources` and `default_source`.
+- **`[source_pool]`**: `candidate_pool_size` (300), `pool_refresh_seconds` (60),
+  `exploration_slots` (30), `selection_strategy` (`softmax`, `weighted`,
+  `tiered`, `uniform`), `softmax_temperature` (14), `reliability_*` scoring
+  parameters, `proxy_inflight_timeout_seconds` (120), `premium_*`, and
+  `outage_guard_*`. Legacy `weighted_selection_enabled` only maps `uniform` to
+  `tiered` with a warning.
+- **`[source_pool.<source>]`**: per-source overrides for `candidate_pool_size`,
+  `exploration_slots`, and `softmax_temperature`. `<source>` must exist in
+  `predefined_sources`; unknown names, keys, or out-of-range values fail config
+  load.
+- **`[validator]`**: `validation_targets` (default `["https://httpbin.org/get"]`,
+  leaving `anonymity_level` empty), `validation_workers` (200),
+  `validation_batch_limit` (2000), `validation_new_proxy_ratio` (0.5),
+  `validation_supplement_threshold` (500), `validation_timeout_s` (10),
+  `validation_connect_timeout_s` (2.5), `validation_tls_insecure_skip_verify`
+  (false), `validation_window_minutes` (30), `max_validations_per_window` (5),
+  and `failed_backoff_max_hours` (24; `0` disables backoff).
+- **`[scheduler]`**: `validation_interval_seconds` (120),
+  `stats_flush_interval_seconds` (60), `source_refresh_interval_seconds` (300).
+- **`[fetcher]`**: timeouts, `curl_retries` / `curl_retry_delay_s`, backoff
+  caps (transient 300 s, persistent 1800 s), and `max_response_bytes` (20 MiB).
+  Honours `http_proxy` / `https_proxy` / `no_proxy`; the validator never does.
+- **`[backup]`**: `stats_backup_enabled` (true),
+  `stats_backup_interval_seconds` (300), `stats_backup_path`, and
+  `stats_restore_max_age_hours` (12, judged by the JSON timestamp).
+- **`[proxy_source_<name>]`**: `url`, `update_interval_minutes`, and optional
+  `default_protocol` for bare `ip:port` lines. IP literals only (IPv6 stored
+  bracketed).
 
 ## Development
 
 ```bash
 go test -race -count=1 ./...
-cd dashboard && bun run test && bun run typecheck && bun run lint && bun run build
+(cd dashboard && bun run test && bun run typecheck && bun run lint && bun run build)
 ```
 
-Integration tests need the throwaway PostgreSQL cluster described in AGENTS.md
-"Test Environment":
+Integration tests run against the throwaway PostgreSQL cluster documented in
+[AGENTS.md](AGENTS.md) ("Test Environment"):
 
 ```bash
 SMARTPROXY_TEST_DSN="host=$PWD/.local/pg/run port=55432 user=smartproxy_test dbname=smartproxy_test" \
   go test -race -count=1 -tags=integration ./...
 ```
 
-Branching, worktrees and test conventions are in [AGENTS.md](AGENTS.md).
+A checkout in a git worktree runs as the test version: its version ends in
+` (test)` and startup refuses to connect to the production database. Branching,
+worktree, and test conventions are in [AGENTS.md](AGENTS.md).

@@ -51,9 +51,10 @@ and a malformed chain is refused. Refusals are `403` with a JSON error.
 page it opens can send requests to the service. Therefore:
 
 - CORS headers are sent only on `/api/*`, and only for an `Origin` listed in
-  `[server] cors_allowed_origins` (empty by default). The dashboard is
-  same-origin and needs none. No route ever answers
-  `Access-Control-Allow-Origin: *`.
+  `[server] cors_allowed_origins` (empty by default). `OPTIONS /api/*` answers
+  `204` for CORS preflight (emitting `Access-Control-Allow-*` headers only for
+  listed origins). The dashboard is same-origin and needs none. No route ever
+  answers `Access-Control-Allow-Origin: *`.
 - Internal routes and `POST /feedback` refuse with `403`, before doing
   anything, any request that carries an `Origin` header or
   `Sec-Fetch-Site: cross-site`. Scrapers, the CLI, and monitoring send
@@ -93,7 +94,9 @@ constant-time. A report without `handout_id` behaves exactly as in v3.3.8.
 
 - All reputation state - every source's stats and leases, outage guards and
   their journals, the premium list - is guarded by one lock. Nothing under it
-  touches the disk, the database, or the network.
+  touches the database or the network (backup file I/O runs after releasing
+  the lock; log lines emitted from state transitions or debug mode write to
+  the log sink).
 - Configuration, candidate pools with their cumulative weights, the premium
   list as served, and the active/reserve view are published together as one
   immutable snapshot through an atomic pointer. A handout reads one snapshot,
@@ -114,10 +117,11 @@ marked pending and no further copies queue. Pending and running jobs are
 exported as `smartproxy_scheduler_pending_jobs{job=...}`.
 
 Startup runs restore, the first sync, and the first source refresh itself; the
-scheduler's "last run" times start at the end of startup, so its first tick
-neither repeats that work nor overwrites a backup file the restore skipped as
-too old. On a cold start (no active proxies) validation runs as soon as the
-first fetches have committed.
+scheduler schedules every periodic job one interval after startup, so its first
+tick neither repeats startup work nor overwrites a backup file the restore
+skipped as too old (note that on a warm start, `/ready` waits until the first
+scheduled flush and validation complete). On a cold start (no active proxies)
+validation runs as soon as the first fetches have committed.
 
 ## 6. Shutdown
 
@@ -225,13 +229,13 @@ detaches.
 | `status` | PID, uptime, URL, log and stderr paths, `/health` summary |
 | `logs [-n N] [-f]` | tail the current log file; a bare `logs` follows, `-n N` prints recent lines and exits, `-f` follows |
 | `backup`, `reload` | call the endpoint, parse the JSON reply, print the summary |
-| `doctor` | config syntax and drift, database reachability and schema, dashboard build, backup age and readability, port |
+| `doctor` | config syntax and drift, database reachability and schema, dashboard build, backup readability and file age, port |
 | `config migrate [--config PATH] [--output PATH] [--force]` | convert a legacy INI file to TOML offline; the runtime loader validates the result and the target is replaced atomically |
 | `version`, `help` | |
 
 Every command exits `0` on success and non-zero on any failure, timeout, or
-unexpected reply. The built-in `start`/`stop` are the only lifecycle manager;
-the repository ships no systemd unit or launchd plist.
+unexpected reply. The built-in `start`/`stop` commands manage the service
+lifecycle directly.
 
 The schema is created by running `config/database_setup.sql` on an empty
 database, documented in `help` and the README. The file is idempotent and

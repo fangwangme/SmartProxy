@@ -1,23 +1,19 @@
 ## Development Environment
 
-- Go: **1.26+** (the module declares it; `go.mod` is the source of truth).
-  Build with `go build -o smartproxy ./cmd/smartproxy` at the repository root.
-  The project is distributed as source only; there is no release binary or
-  installer.
-- Node.js: `cd dashboard && bun install`, then `bun run build` — the server
-  serves the dashboard from `.local/dist` (git-ignored, per checkout), and `/`
-  answers 404 until that build exists.
-- PostgreSQL: the service needs a database created from
-  `config/database_setup.sql`. The file is idempotent and incremental: on an
-  existing database it applies added columns and indexes in place and keeps the
-  data. There is no migration framework and the binary never changes the
-  schema; only a release the CHANGELOG marks as destructive needs a drop and
-  recreate. Scores live in the JSON backup, not in PostgreSQL.
+- Go: **1.26+** (`go.mod` is the source of truth). Build from source at the
+  repository root with `go build -o smartproxy ./cmd/smartproxy`.
+- Dashboard: `cd dashboard && bun install`, then `bun run build` — the server
+  serves `.local/dist` (git-ignored, per checkout), and `/` answers 404 until
+  that build exists.
+- PostgreSQL: initialize or upgrade the database in place with
+  `config/database_setup.sql` (idempotent and incremental; the binary never
+  modifies the schema, and only releases marked destructive in `CHANGELOG.md`
+  require a drop and recreate). Scores live in the JSON backup, not in
+  PostgreSQL.
 
-Run `./smartproxy <command>` from the repository root; the binary walks up from
-its own path or the working directory to find `go.mod` and `config/`. Set
-`SMARTPROXY_ROOT` if you move it outside the checkout. There is no shell shim,
-Makefile, systemd unit, or launchd plist.
+Run `./smartproxy <command>` from the repository root; the binary locates the
+checkout by walking up from its own path or the working directory (override
+with `SMARTPROXY_ROOT`).
 
 ## Testing
 
@@ -74,9 +70,9 @@ being a file (a worktree) rather than a directory.
   `host=$W/.local/pg/run port=55432 user=smartproxy_test dbname=smartproxy_test`.
 - **Config.** `.local/config.test.toml`, copied from `config/config.example.toml`
   with `[server] port = 6999`, the `[database]` table pointing at the socket
-  above, `[logging] log_dir = ./.local/logs` and `[backup] stats_backup_path =
-  ./.local/data/proxy_stats_backup.json`. Start with
-  `./smartproxy serve --config .local/config.test.toml`.
+  above, `[logging] log_dir = "./.local/logs"` and
+  `[backup] stats_backup_path = "./.local/data/proxy_stats_backup.json"`. Start
+  with `./smartproxy serve --config .local/config.test.toml`.
 - **Guard.** At startup the test version resolves the main checkout's
   `config/config.toml` and exits with an error when its own database target
   (host, port, database name) matches it. If the main checkout still has only

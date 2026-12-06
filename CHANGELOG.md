@@ -10,146 +10,112 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 
 ### Added
 
-- **Single Go binary**: `go build -o smartproxy ./cmd/smartproxy` writes
-  `./smartproxy`; the React dashboard, the TOML config format, the HTTP API,
-  the feedback protocol and the `scoring_version = 2` backup format are the
-  contract.
+- **Single Go binary**: `go build -o smartproxy ./cmd/smartproxy` replaces the
+  Python/Waitress backend, `scripts/start_proxy.sh`, and Python dependency
+  files. The React dashboard, HTTP API, feedback protocol, and
+  `scoring_version = 2` backup format remain compatible.
 - **Built-in CLI**: `serve`, `start`, `stop`, `restart`, `status`, `logs`,
-  `backup`, `reload`, `doctor`, `config migrate`, `version` and `help`. The
-  shell launcher, the Makefile, and the systemd/launchd templates are removed;
-  one binary run from the checkout is the whole interface.
-- **TOML configuration**: `config/config.toml` replaces the INI file. List
-  settings accept TOML arrays, native strings/numbers/booleans are accepted,
-  and `config migrate` converts a legacy INI file to TOML once, validating the
-  result with the runtime loader and replacing the target atomically. The
-  service does not read INI at runtime.
-- **`handout_id`**: every handout carries an id; a repeated report is answered
-  as a duplicate, an id naming another source or proxy is refused with `400`,
-  and an unknown id is scored as unmatched.
-- **New metrics**: `smartproxy_feedback_duplicate_total`,
+  `backup`, `reload`, `doctor`, `config migrate`, `version`, and `help`.
+- **TOML configuration**: `config/config.toml` replaces `config.ini` with
+  native strings, numbers, booleans, arrays, and `[source_pool.<source>]`
+  tables. `smartproxy config migrate` converts a legacy INI file offline,
+  validates the result with the runtime loader, and replaces the target
+  atomically.
+- **Handout tracking (`handout_id`)**: `/get-proxy` and `/get-premium-proxy`
+  return a `handout_id`. Echoing it in `POST /feedback` detects duplicates
+  (`200`, `"duplicate": true`, not rescored), rejects mismatched source/proxy
+  pairs (`400`), and counts unknown/expired ids as unmatched.
+- **`GET /api/status`**: read-only operational view reporting `version`, pool
+  counts, validation state, per-source outage guards, and
+  `unmatched_feedback_total`. The dashboard footer displays `version`
+  (including ` (test)` in a git worktree).
+- **New configuration keys**: `[server] cors_allowed_origins`; `[database]
+  query_timeout_seconds`; `[logging] log_retention_days`; `[validator]
+  validation_connect_timeout_s`, `failed_backoff_max_hours`,
+  `validation_tls_insecure_skip_verify`; `[fetcher] max_response_bytes`.
+- **New Prometheus metrics**: `smartproxy_feedback_duplicate_total`,
   `smartproxy_feedback_mismatch_total`,
   `smartproxy_feedback_dedup_evictions_total`,
+  `smartproxy_reserve_proxies`,
   `smartproxy_scheduler_pending_jobs{job=...}`,
   `smartproxy_feedback_buffer_entries`,
-  `smartproxy_feedback_buffer_oldest_age_seconds`,
-  `smartproxy_feedback_buffer_dropped_entries_total`,
-  `smartproxy_feedback_buffer_dropped_success_total`,
-  `smartproxy_feedback_buffer_dropped_failure_total` and
-  `smartproxy_reserve_proxies`.
-- **`GET /api/status`**: version, pool counts, validation state, per-source
-  outage-guard state and unmatched feedback.
-- **New keys**: `[server] cors_allowed_origins`; `[database]
-  query_timeout_seconds`; `[logging] log_retention_days`; `[validator]
-  validation_connect_timeout_s`,
-  `failed_backoff_max_hours`, `validation_tls_insecure_skip_verify`; `[fetcher]
-  max_response_bytes`.
-- **Schema check at startup**: a database without the v3.3.9 columns and
-  tables is refused before the service serves, with the
-  `config/database_setup.sql` instruction in the error.
+  `smartproxy_feedback_buffer_oldest_age_seconds`, and
+  `smartproxy_feedback_buffer_dropped_{entries,success,failure}_total`.
+- **Startup schema check**: startup refuses a database missing the v3.3.9
+  tables or columns and directs the operator to `config/database_setup.sql`.
 
 ### Fixed
 
-- A pool smaller than `candidate_pool_size` keeps a proportional, non-zero
-  exploration share instead of collapsing it to zero.
-- A pool sync never clears an unexpired lease, so a never-scored proxy's first
-  report is scored instead of counted as unmatched.
-- Feedback for an unknown proxy or a wrong source increments
-  `smartproxy_feedback_unmatched_total` for scored and unscored statuses.
-- The outage guard rolls back every stat the triggering window mutated in every
-  source, including `dead` fan-out, restores premium demotions from that
-  window, and never mutates a source whose own guard is active.
-- Failed proxies are re-validated on an exponential backoff that does not
-  advance while the validation targets are unhealthy; reappearing in a fetched
-  list raises priority without resetting the failure streak.
-- Shutdown drains HTTP first, then stops the scheduler, writes exactly one
-  backup and flushes the feedback buffer. `stop` no longer triggers a second
-  backup. A launch queued after the scheduler has drained is ignored.
-- Reloading a fetch job cancels the old invocation, so the replaced source
-  cannot overlap the new download or move the replacement's schedule.
-- The in-memory feedback aggregate queue is bounded at seven days; during a
-  longer database outage the oldest minutes are dropped, logged, and counted
-  in the dropped metrics.
-- The dashboard chart keys its X axis by absolute timestamp, so the DST
-  fall-back hour's repeated local label stays distinct.
-- SOCKS4/SOCKS4a CONNECT requests carry exactly one empty user-id terminator;
-  the previous extra NUL broke every SOCKS4 validation. SOCKS4/SOCKS5
-  handshakes also honour the shorter connect timeout.
-- `smartproxy start` fails as soon as the child exits before binding its
-  listener, instead of spinning for 30 seconds on the zombie PID.
-- The startup schema check only counts tables and columns in
-  `current_schema()`, so a same-named table in another schema cannot block
-  startup.
-- Validation batch logs report actual success/failure counts when a chunk
-  commit fails; premium source selection is deterministic on score ties; an
-  outage rollback log names the reporting source.
-- Backups are point-in-time across all sources, compact, written every five
-  minutes, and readable by v3.3.8 in both directions.
-- CORS headers are sent only on `/api/*` for configured origins; browser
-  requests carrying `Origin` or `Sec-Fetch-Site: cross-site` are refused on
-  internal routes and `POST /feedback`.
-- `--no-restore` keeps its isolated backup path across a reload, and reload
-  rebuilds the fetcher and re-reads the shutdown deadline. Disabling
-  `outage_guard_enabled` clears active and armed guards instead of freezing
-  scoring or leaving a rollback journal behind.
-- A validation chunk that fails keeps the proxy in the servable reserve until
-  the batch-end sync; this prevents a transient 404 while validation is
-  running. A partial validation write no longer marks the batch committed.
-- IPv6 proxy literals parse in both bracketed and unbracketed form, validate
-  with the correct `host:port`, and retain their reserve records. Early
-  multi-target decisions no longer report untested targets as failures, and a
-  pending scheduler follow-up honours `SetNext` backoff.
-- Shutdown drains a pending feedback snapshot and any records added while it
-  was being retried. The legacy INI migration accepts indented comments and
-  whitespace, and the built-in `start` sends child stderr to
-  `smartproxy.stderr.log`.
-- A restarted service compresses the daily logs it missed before deleting
-  expired ones. `log_retention_days` (default 3) controls retention, and
-  `smartproxy.stderr.log` rotates to a single `.1` backup at 10 MiB.
-- A shutdown that races the initial listener setup no longer leaves the HTTP
-  port bound after `Run` returns; `Run` waits for the server handle before it
-  selects on the signal.
-- An outstanding handout keeps its stat through the retained-history trim, so
-  a late report is still scored; removing a source drops its outstanding lease
-  ids instead of retaining them for the life of the process.
-- The dedup ring is bounded even when ids expire, so a long uptime cannot grow
-  it without limit.
-- `/api/stats/*` treats a non-numeric `interval` as the v3.3.8 default of 5;
-  `HEAD` answers every `GET` route, and another method on a dashboard path is
-  `405`, not `404`.
-- The failed-proxy queue index declares the same `NULLS LAST` order as the
-  query; `doctor --no-restore` checks the isolated backup path.
-- `start` no longer signals a reused PID after its health check fails; it
-  terminates the child only while the PID still belongs to this binary.
+- **Small-pool exploration**: pools smaller than `candidate_pool_size` keep a
+  proportional, non-zero exploration share instead of collapsing to zero.
+- **Newcomer lease retention**: pool sync no longer clears unexpired leases on
+  never-scored proxies, and retained-history truncation preserves stats with
+  open leases.
+- **Unmatched feedback accounting**: feedback for unknown proxies or wrong
+  sources now increments `smartproxy_feedback_unmatched_total` for both scored
+  and unscored statuses.
+- **Cross-source outage rollback**: the outage guard journals and rolls back
+  every source mutated during the triggering window (including `dead` fan-out),
+  restores premium demotions from that window, skips sources whose own guard is
+  active, and clears active/armed state when `outage_guard_enabled = false`.
+- **Failed-proxy re-validation**: failed proxies use exponential backoff
+  (`failed_backoff_max_hours`) that freezes when validation targets are
+  unhealthy, while reappearing in a fetched list raises re-check priority via
+  `last_seen_at` without resetting the failure streak.
+- **Validation chunking**: batches commit results in chunks so routing sees
+  verdicts sooner, while failed rows stay in the servable reserve until the
+  batch-end sync.
+- **Shutdown order and single backup**: shutdown drains HTTP first, stops the
+  scheduler, writes one point-in-time compact backup, drains the feedback
+  buffer, and closes the database. `stop` no longer triggers a second backup.
+- **Reload safety**: reloads are serialized, preserve unchanged fetch jobs'
+  schedules, cancel replaced fetch invocations, start newly added sources at
+  the prior, preserve `--no-restore` backup paths, and report unknown
+  top-level config sections during drift checks.
+- **HTTP hardening**: CORS is restricted to `/api/*` and
+  `cors_allowed_origins` (never `*`); internal routes and `POST /feedback`
+  reject browser requests carrying `Origin` or `Sec-Fetch-Site: cross-site`.
+- **Bounded feedback buffer**: the in-memory minute aggregate queue is capped
+  at 7 days during extended database outages; dropped aggregates are logged and
+  counted in Prometheus metrics.
+- **Dashboard DST and empty states**: timeseries/overview rows include RFC 3339
+  `ts` keys so the DST fall-back hour stays chronological and distinct;
+  zero-traffic days render an explicit empty state, and the client falls back
+  to the viewer clock when `X-Server-Time` is absent.
 
 ### Changed
 
-- **Breaking:** the configuration format is TOML only and the default path is
-  `config/config.toml`. INI files are not read at startup, reload, or by
-  `doctor`; run `smartproxy config migrate` once before starting this release.
-  The setting names and table structure are otherwise unchanged.
-- Default validation target is `https://httpbin.org/get` and `anonymity_level`
-  is left empty.
-- `validation_workers` defaults to 200 and
-  `validation_supplement_threshold` to 500; example values now equal the code
-  defaults.
-- `config/database_setup.sql` is now idempotent and incremental: it gains
-  `consecutive_failures`, `next_validate_after` and `last_seen_at` plus queue
-  indexes, and applies them to an existing v3.3.8 database in place without
-  losing rows. The failed-proxy queue also gains an index matching its
-  `ORDER BY`, so a `LIMIT` scan does not sort every due row.
-- `[server] production_threads` and `background_workers` are accepted with
-  deprecation warnings and ignored; `[source_pool]
-  weighted_selection_enabled` is deprecated in favour of `selection_strategy`.
-- Reload requests are serialized; two concurrent `/reload-sources` calls cannot
-  interleave config, store and scheduler swaps.
-- Log rollover cleanup and compression run on a background worker, and shutdown
-  waits for it; the HTTP server now sets a request read timeout.
-- The dedup memory is a fixed-size ring, lease pruning clears removed pointers,
-  backups no longer copy lease slices, and the reporting tier is computed only
-  for `selection_strategy = "tiered"`.
-- `doctor` and the drift check report a misspelled top-level config section
-  instead of silently ignoring it; the CLI's loopback health request never uses
-  `HTTP_PROXY`.
+- **Breaking — TOML-only configuration**: runtime commands (`serve`, `start`,
+  `reload`, `doctor`) read `config/config.toml` and reject `.ini` files.
+- **Idempotent schema setup**: `config/database_setup.sql` uses `IF NOT EXISTS`
+  and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` to add `consecutive_failures`,
+  `next_validate_after`, `last_seen_at`, and queue indexes in place on an
+  existing v3.3.8 database without losing rows.
+- **Defaults aligned with example config**: default validation target is now
+  `https://httpbin.org/get` (`anonymity_level` left empty);
+  `validation_workers` defaults to `200`, `validation_supplement_threshold` to
+  `500`, and `stats_backup_interval_seconds` to `300`.
+- **Logging**: completed daily log files are compressed to `.gz` on a
+  background worker and pruned by `log_retention_days` (default `3`);
+  background stderr is captured in `smartproxy.stderr.log` and rotated at
+  10 MiB.
+- **Deprecated keys**: `[server] production_threads` and `background_workers`
+  are accepted with deprecation warnings and ignored; `[source_pool]
+  weighted_selection_enabled` is deprecated and only maps `uniform` to
+  `tiered`.
+
+### Upgrade and Migration Guide
+
+1. Stop the v3.3.8 service (`./scripts/start_proxy.sh stop`) so the final JSON
+   backup is written.
+2. Build the Go binary: `go build -o smartproxy ./cmd/smartproxy`.
+3. Migrate the config and inspect the output:
+   `./smartproxy config migrate` (reads `config/config.ini`, writes
+   `config/config.toml`).
+4. Apply additive schema updates in place:
+   `psql -h localhost -U <user> -d <db> -f config/database_setup.sql`.
+5. Rebuild the dashboard (`cd dashboard && bun install && bun run build`), run
+   `./smartproxy doctor`, and start with `./smartproxy start`.
 
 ## 3.3.8 — 2026-10-22 — PR #35: Reload command in start_proxy.sh and documentation synchronization
 

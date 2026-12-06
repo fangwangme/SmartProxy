@@ -38,8 +38,9 @@ the production server serving nothing.
 
 `interval` is hard-validated server-side to `1 | 2 | 5 | 15 | 60`; the union
 type in `src/types/api.ts` mirrors that. `ts` is the RFC 3339 slot start, used
-as the stable row key across a daylight-saving change; `time` stays `HH:MM`
-for the axis and the existing window filters.
+as the chart X-axis key, row key, and time-window filter timestamp across
+daylight-saving changes; `time` (`HH:MM`) formats axis ticks and serves as the
+fallback when the server clock is unknown.
 
 **`success_rate` is `null` for a slot with no traffic.** The backend
 deliberately distinguishes "no requests" from "0% success" — every slot of the
