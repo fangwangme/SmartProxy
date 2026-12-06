@@ -51,10 +51,11 @@ and a malformed chain is refused. Refusals are `403` with a JSON error.
 page it opens can send requests to the service. Therefore:
 
 - CORS headers are sent only on `/api/*`, and only for an `Origin` listed in
-  `[server] cors_allowed_origins` (empty by default). `OPTIONS /api/*` answers
-  `204` for CORS preflight (emitting `Access-Control-Allow-*` headers only for
-  listed origins). The dashboard is same-origin and needs none. No route ever
-  answers `Access-Control-Allow-Origin: *`.
+  `[server] cors_allowed_origins` (empty by default). `OPTIONS /api/*` passes
+  the same IP allowlist and answers `204` for CORS preflight (emitting
+  `Access-Control-Allow-*` headers only for listed origins). The dashboard is
+  same-origin and needs none. No route ever answers
+  `Access-Control-Allow-Origin: *`.
 - Internal routes and `POST /feedback` refuse with `403`, before doing
   anything, any request that carries an `Origin` header or
   `Sec-Fetch-Site: cross-site`. Scrapers, the CLI, and monitoring send
@@ -94,9 +95,9 @@ constant-time. A report without `handout_id` behaves exactly as in v3.3.8.
 
 - All reputation state - every source's stats and leases, outage guards and
   their journals, the premium list - is guarded by one lock. Nothing under it
-  touches the database or the network (backup file I/O runs after releasing
-  the lock; log lines emitted from state transitions or debug mode write to
-  the log sink).
+  touches the database or the network (backup file I/O and per-request debug
+  logs run after releasing the lock; rare state-transition logs write to the
+  log sink).
 - Configuration, candidate pools with their cumulative weights, the premium
   list as served, and the active/reserve view are published together as one
   immutable snapshot through an atomic pointer. A handout reads one snapshot,
@@ -230,7 +231,7 @@ detaches.
 | `status` | PID, uptime, URL, log and stderr paths, `/health` summary |
 | `logs [-n N] [-f]` | tail the current log file; a bare `logs` follows, `-n N` prints recent lines and exits, `-f` follows |
 | `backup`, `reload` | call the endpoint, parse the JSON reply, print the summary |
-| `doctor` | config syntax and drift, database reachability and schema, dashboard build, backup readability and file age, port |
+| `doctor` | config syntax and drift, database reachability and schema, dashboard build, backup readability and snapshot age (mtime fallback), port |
 | `config migrate [--config PATH] [--output PATH] [--force]` | convert a legacy INI file to TOML offline; the runtime loader validates the result and the target is replaced atomically |
 | `version`, `help` | |
 
@@ -280,7 +281,7 @@ in v3.3.8; the CLI's command names.
 | Shutdown | flush and backup while HTTP still runs; two backups on `stop` | section 6 |
 | Reload | re-fetches every source | keeps unchanged jobs' schedules; a new source starts at the prior instead of copying another source's scores |
 | Configuration format | INI | TOML only, default `config/config.toml`; the service refuses `.ini` and `config migrate` converts a legacy file offline |
-| Schema check | none; queries failed later | startup refuses a database without the v3.3.9 columns and tables, naming `config/database_setup.sql` |
+| Schema check | none; queries failed later | startup refuses a database without the v3.4.0 columns and tables, naming `config/database_setup.sql` |
 | Defaults | code and example disagreed on four keys | example values are the defaults; `validation_workers` 200, `validation_supplement_threshold` 500 |
 | Launcher | 434-line shell script | built-in CLI |
 

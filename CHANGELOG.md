@@ -1,10 +1,10 @@
 # Changelog
 
-> Entries before 3.3.9 describe the Python service; the paths, commands and
+> Entries before 3.4.0 describe the Python service; the paths, commands and
 > dependencies they mention (`src/`, `run.py`, `uv`, `.venv`, Waitress, curl)
 > were removed by the Go rewrite. They are kept as release history.
 
-## 3.3.9 — 2026-12-06 — PR #37: Go rewrite, TOML config, and v3.3.8 defect fixes
+## 3.4.0 — 2026-12-06 — PR #37: Go rewrite, TOML config, and v3.3.8 defect fixes
 
 This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/36).
 
@@ -41,7 +41,7 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   `smartproxy_feedback_buffer_entries`,
   `smartproxy_feedback_buffer_oldest_age_seconds`, and
   `smartproxy_feedback_buffer_dropped_{entries,success,failure}_total`.
-- **Startup schema check**: startup refuses a database missing the v3.3.9
+- **Startup schema check**: startup refuses a database missing the v3.4.0
   tables or columns and directs the operator to `config/database_setup.sql`.
 
 ### Fixed

@@ -304,6 +304,6 @@ are within `stats_restore_max_age_hours` (default 12 h).
 | `404` on `/get-proxy` | `proxies` table is empty. Check `./smartproxy logs` to see if `[proxy_source_*]` downloads succeeded (note that fetchers honour `http_proxy` / `https_proxy`). |
 | `403` on `/get-proxy` or `/feedback` | Caller IP is not in `[server] allowed_ips`, or `POST /feedback` carried a browser `Origin` / `Sec-Fetch-Site: cross-site` header. |
 | `403` on `/health`, `/metrics`, `/reload-sources` | Internal routes require direct loopback without forwarding headers (`X-Forwarded-For`, etc.). |
-| `503` on `/health` or `/ready` right after start | On a warm start, `/ready` waits for the first scheduled flush and validation cycle to complete. Check `dependencies` in the `/ready` JSON to see which check is still false. |
+| `503` on `/health` or `/ready` right after start | Validation and the initial flush start on the first scheduler tick; `/ready` stays `503` briefly until both finish. Check `dependencies` in the `/ready` JSON to see which check is still false. |
 | Startup error about missing tables/columns | Run `psql -h localhost -U <user> -d <db> -f config/database_setup.sql`. |
 | Startup error about `.ini` config | Runtime reads TOML only. Run `./smartproxy config migrate` to convert `config/config.ini` to `config/config.toml`. |

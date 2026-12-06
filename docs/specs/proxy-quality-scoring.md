@@ -41,8 +41,9 @@ decisions. The record is always the measurement. The schedule is a policy:
 - A proxy that fails increments `consecutive_failures` and is not checked again
   before `next_validate_after`, which grows exponentially with the streak from
   a 30-minute base up to `failed_backoff_max_hours` (default 24; 0 disables the
-  backoff). Rows are never deleted: a dead proxy keeps coming round, ever more
-  rarely, so one that recovers is rediscovered.
+  backoff). A dead proxy keeps coming round, ever more rarely, so one that
+  recovers is rediscovered; a daily cleanup removes only inactive rows that
+  have been neither seen in a fetched list nor validated for 30 days.
 - **The schedule does not move while the validation targets are unhealthy.**
   When a batch's per-target health verdict (`validation_target_min_samples`)
   says the target quorum itself is failing, the batch's failures are still

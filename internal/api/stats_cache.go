@@ -13,6 +13,9 @@ const (
 	statsCacheMaxEntries = 256
 	statsCacheMaxBytes   = 64 << 20
 	currentStatsTTL      = 10 * time.Second
+	// Keep a day mutable briefly past local midnight so the 23:59 minute
+	// aggregate finishes flushing before the day is cached permanently.
+	historicalStatsGrace = 5 * time.Minute
 )
 
 type statsCacheEntry struct {
@@ -47,16 +50,13 @@ func (s *Server) storeStatsEntry(key string, start time.Time, payload any) (*sta
 	}
 	data := buffer.Bytes()
 	sum := sha256.Sum256(data)
+	now := time.Now()
 	entry := &statsCacheEntry{
-		data:   data,
-		etag:   `"` + hex.EncodeToString(sum[:12]) + `"`,
-		stored: time.Now(),
-		size:   len(data),
-	}
-	today := time.Now().In(start.Location())
-	todayStart := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, start.Location())
-	if !start.Before(todayStart) {
-		entry.expires = time.Now().Add(currentStatsTTL)
+		data:    data,
+		etag:    `"` + hex.EncodeToString(sum[:12]) + `"`,
+		expires: statsCacheExpires(start, now),
+		stored:  now,
+		size:    len(data),
 	}
 
 	if entry.size > statsCacheMaxBytes {
@@ -92,9 +92,18 @@ func (s *Server) storeStatsEntry(key string, start time.Time, payload any) (*sta
 	return entry, nil
 }
 
+func statsCacheExpires(start, now time.Time) time.Time {
+	end := start.AddDate(0, 0, 1)
+	if now.Before(end.Add(historicalStatsGrace)) {
+		return now.Add(currentStatsTTL)
+	}
+	return time.Time{}
+}
+
 // serveStats answers from the cache before touching the service. Historical
-// dates are immutable; the current day is valid for ten seconds. A conditional
-// request with the matching ETag gets 304 and no body.
+// dates past the midnight flush grace are immutable; the current day is valid
+// for ten seconds. A conditional request with the matching ETag gets 304 and
+// no body.
 func (s *Server) serveStats(writer http.ResponseWriter, request *http.Request, start time.Time, load func() (any, error)) {
 	key := request.URL.RequestURI()
 	if entry := s.cachedStatsEntry(key); entry != nil {

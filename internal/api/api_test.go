@@ -31,7 +31,7 @@ type fakeRuntime struct {
 }
 
 func (f *fakeRuntime) Settings() Settings                    { return f.settings }
-func (f *fakeRuntime) Version() string                       { return "3.3.9 (test)" }
+func (f *fakeRuntime) Version() string                       { return "3.4.0 (test)" }
 func (f *fakeRuntime) DashboardSources() []string            { return []string{"default"} }
 func (f *fakeRuntime) PendingJobs() map[string]bool          { return map[string]bool{} }
 func (f *fakeRuntime) Handout(source string) *domain.Handout { return f.store.Handout(source) }
@@ -339,5 +339,21 @@ func TestStatsOverviewCacheAndETag(t *testing.T) {
 	third := request(server, http.MethodGet, target, "127.0.0.1:1", "", map[string]string{"If-None-Match": etag})
 	if third.Code != http.StatusNotModified || fake.statsCalls.Load() != 1 {
 		t.Fatalf("conditional overview = %d, calls=%d, want 304/1", third.Code, fake.statsCalls.Load())
+	}
+}
+
+func TestStatsCacheKeepsYesterdayMutableDuringMidnightGrace(t *testing.T) {
+	yesterday := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	justAfterMidnight := time.Date(2026, 12, 6, 0, 1, 0, 0, time.UTC)
+	if exp := statsCacheExpires(yesterday, justAfterMidnight); exp.IsZero() {
+		t.Fatal("yesterday right after midnight was marked immutable before 23:59 flushed")
+	}
+	afterGrace := time.Date(2026, 12, 6, 0, 5, 0, 0, time.UTC)
+	if exp := statsCacheExpires(yesterday, afterGrace); !exp.IsZero() {
+		t.Fatalf("yesterday after grace expired at %v, want immutable", exp)
+	}
+	todayMidday := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	if exp := statsCacheExpires(yesterday, todayMidday); exp.IsZero() {
+		t.Fatal("current day was marked immutable")
 	}
 }
