@@ -47,6 +47,8 @@ type App struct {
 	jobs     map[string]*fetchJob
 	jobTasks map[string]*scheduler.Task
 
+	settings atomic.Pointer[api.Settings]
+
 	dashboardMu      sync.RWMutex
 	dashboardSources []string
 
@@ -110,6 +112,7 @@ func New(ctx context.Context, root, configPath, restoreMode string, logger *slog
 		flushGate:   make(chan struct{}, 1),
 	}
 	app.cfg.Backup.Path = backupPath
+	app.refreshSettings(cfg)
 	app.loadJobs(cfg)
 	for _, warning := range cfg.Warnings {
 		logger.Warn(warning)

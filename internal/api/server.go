@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/netutil"
@@ -50,6 +51,9 @@ type Server struct {
 	ready     chan struct{}
 	readyOnce sync.Once
 	inflight  sync.WaitGroup
+
+	serverTime     atomic.Pointer[string]
+	serverTimeUnix atomic.Int64
 }
 
 // New builds a server. staticDir is .local/dist.
@@ -68,7 +72,7 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		s.inflight.Add(1)
 		defer s.inflight.Done()
-		writer.Header().Set("X-Server-Time", time.Now().Format("2006-01-02T15:04:05-07:00"))
+		writer.Header().Set("X-Server-Time", s.serverTimeHeader())
 		path := normalizePath(request.URL.Path)
 		settings := s.service.Settings()
 
@@ -99,6 +103,20 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.route(writer, request, path)
 	})
+}
+
+func (s *Server) serverTimeHeader() string {
+	now := time.Now()
+	unix := now.Unix()
+	if s.serverTimeUnix.Load() != unix {
+		formatted := now.Format("2006-01-02T15:04:05-07:00")
+		s.serverTime.Store(&formatted)
+		s.serverTimeUnix.Store(unix)
+	}
+	if formatted := s.serverTime.Load(); formatted != nil {
+		return *formatted
+	}
+	return now.Format("2006-01-02T15:04:05-07:00")
 }
 
 func normalizePath(path string) string {

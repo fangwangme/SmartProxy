@@ -65,48 +65,42 @@ func BuildPool(
 			position[proxy] = index + 1
 		}
 	}
-	candidates := make([]string, 0, len(position))
-	for proxy := range position {
-		candidates = append(candidates, proxy)
+	type candidate struct {
+		proxy     string
+		score     float64
+		position  int
+		lastTried float64
 	}
-
-	lastTried := func(proxy string) float64 {
-		stat := stats[proxy]
-		if stat == nil {
-			return 0
-		}
-		value := 0.0
-		if stat.LastHandedOutTS != nil && *stat.LastHandedOutTS > value {
-			value = *stat.LastHandedOutTS
-		}
-		if stat.LastFeedbackTS != nil && *stat.LastFeedbackTS > value {
-			value = *stat.LastFeedbackTS
-		}
-		return value
-	}
-	scoreOf := func(proxy string) float64 {
+	entries := make([]candidate, 0, len(position))
+	for proxy, position := range position {
+		entry := candidate{proxy: proxy, score: baseline, position: position}
 		if stat := stats[proxy]; stat != nil {
-			return stat.Score
+			entry.score = stat.Score
+			if stat.LastHandedOutTS != nil && *stat.LastHandedOutTS > entry.lastTried {
+				entry.lastTried = *stat.LastHandedOutTS
+			}
+			if stat.LastFeedbackTS != nil && *stat.LastFeedbackTS > entry.lastTried {
+				entry.lastTried = *stat.LastFeedbackTS
+			}
 		}
-		return baseline
+		entries = append(entries, entry)
 	}
-
-	sort.Slice(candidates, func(i, j int) bool {
-		left, right := candidates[i], candidates[j]
-		leftScore, rightScore := scoreOf(left), scoreOf(right)
-		if leftScore != rightScore {
-			return leftScore > rightScore
+	// Precompute every sort key; the comparator must not do map lookups.
+	sort.Slice(entries, func(i, j int) bool {
+		left, right := entries[i], entries[j]
+		if left.score != right.score {
+			return left.score > right.score
 		}
-		if position[left] != position[right] {
-			return position[left] < position[right]
+		if left.position != right.position {
+			return left.position < right.position
 		}
-		if leftTried, rightTried := lastTried(left), lastTried(right); leftTried != rightTried {
-			return leftTried < rightTried
+		if left.lastTried != right.lastTried {
+			return left.lastTried < right.lastTried
 		}
-		return left < right
+		return left.proxy < right.proxy
 	})
 
-	visible := len(candidates)
+	visible := len(entries)
 	poolSize := shape.PoolSize(source)
 	explorationSlots := shape.Exploration(source)
 	capacity := visible
@@ -115,23 +109,29 @@ func BuildPool(
 	}
 	exploration := explorationCount(visible, capacity, poolSize, explorationSlots)
 
-	ranked := append([]string(nil), candidates[:capacity-exploration]...)
-	rest := append([]string(nil), candidates[capacity-exploration:]...)
+	ranked := make([]string, 0, capacity-exploration)
+	for _, entry := range entries[:capacity-exploration] {
+		ranked = append(ranked, entry.proxy)
+	}
+	rest := append([]candidate(nil), entries[capacity-exploration:]...)
 	sort.SliceStable(rest, func(i, j int) bool {
 		left, right := rest[i], rest[j]
-		leftOutside, rightOutside := position[left] > 0, position[right] > 0
+		leftOutside, rightOutside := left.position > 0, right.position > 0
 		if leftOutside != rightOutside {
 			return !leftOutside
 		}
-		if leftTried, rightTried := lastTried(left), lastTried(right); leftTried != rightTried {
-			return leftTried < rightTried
+		if left.lastTried != right.lastTried {
+			return left.lastTried < right.lastTried
 		}
-		if position[left] != position[right] {
-			return position[left] < position[right]
+		if left.position != right.position {
+			return left.position < right.position
 		}
-		return left < right
+		return left.proxy < right.proxy
 	})
-	exploring := rest[:exploration]
+	exploring := make([]string, 0, exploration)
+	for _, entry := range rest[:exploration] {
+		exploring = append(exploring, entry.proxy)
+	}
 
 	pool := make([]string, 0, len(ranked)+len(exploring))
 	pool = append(pool, ranked...)
@@ -141,8 +141,8 @@ func BuildPool(
 		share = float64(exploration) / float64(capacity)
 	}
 	topScore := 0.0
-	if len(pool) > 0 {
-		topScore = scoreOf(pool[0])
+	if capacity > 0 && len(entries) > 0 {
+		topScore = entries[0].score
 	}
 	return domain.CandidateDraw{
 		Pool:             pool,

@@ -16,7 +16,18 @@ import (
 // configuration is immutable after publication, so the slices are shared;
 // callers must not mutate them.
 func (a *App) Settings() api.Settings {
-	cfg := a.Config()
+	if settings := a.settings.Load(); settings != nil {
+		return *settings
+	}
+	return settingsFromConfig(a.Config())
+}
+
+func (a *App) refreshSettings(cfg *config.Config) {
+	settings := settingsFromConfig(cfg)
+	a.settings.Store(&settings)
+}
+
+func settingsFromConfig(cfg *config.Config) api.Settings {
 	return api.Settings{
 		Sources:              cfg.Sources.Predefined,
 		CORSAllowedOrigins:   cfg.Server.CORSAllowedOrigins,

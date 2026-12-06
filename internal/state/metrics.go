@@ -35,16 +35,12 @@ func (s *Store) Counters() Counters {
 // PoolCounts returns the current servable-pool sizes: distinct usable proxies,
 // active proxies, reserve entries and premium entries.
 func (s *Store) PoolCounts() (usable int, active int, reserve int, premium int) {
+	if snapshot := s.snapshot.Load(); snapshot != nil {
+		return snapshot.UsableProxies, len(snapshot.Active), len(snapshot.Reserve), len(snapshot.Premium)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seen := make(map[string]struct{}, len(s.active)+len(s.reserve))
-	for proxy := range s.active {
-		seen[proxy] = struct{}{}
-	}
-	for _, proxy := range s.reserve {
-		seen[proxy] = struct{}{}
-	}
-	return len(seen), len(s.active), len(s.reserve), len(s.premium)
+	return s.usableLocked(), len(s.active), len(s.reserve), len(s.premium)
 }
 
 // GuardStates returns every configured source's outage-guard state.

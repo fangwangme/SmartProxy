@@ -111,8 +111,10 @@ type Store struct {
 	mu sync.Mutex
 	p  Params
 
-	rngMu sync.Mutex
-	rng   *rand.Rand
+	sources atomic.Pointer[sourceIndex]
+
+	randPool    sync.Pool
+	seedCounter atomic.Int64
 
 	builder Builder
 	draw    DrawFunc
@@ -168,11 +170,26 @@ type flushPending struct {
 	records []MinuteRecord
 }
 
+type sourceIndex struct {
+	known         map[string]struct{}
+	defaultSource string
+}
+
+func newSourceIndex(p Params) *sourceIndex {
+	index := &sourceIndex{
+		known:         make(map[string]struct{}, len(p.PredefinedSources)),
+		defaultSource: p.DefaultSource,
+	}
+	for _, source := range p.PredefinedSources {
+		index.known[source] = struct{}{}
+	}
+	return index
+}
+
 // New builds an empty store.
 func New(p Params, logger *slog.Logger, builder Builder, draw DrawFunc) *Store {
 	store := &Store{
 		p:              p,
-		rng:            rand.New(rand.NewSource(time.Now().UnixNano())),
 		builder:        builder,
 		draw:           draw,
 		logger:         logger,
@@ -187,9 +204,14 @@ func New(p Params, logger *slog.Logger, builder Builder, draw DrawFunc) *Store {
 		minuteBuffer:   map[int64]map[string]*minuteCounts{},
 		clock:          nowSeconds,
 	}
+	store.randPool.New = func() any {
+		seed := time.Now().UnixNano() + store.seedCounter.Add(1)
+		return rand.New(rand.NewSource(seed))
+	}
 	for _, source := range p.PredefinedSources {
 		store.stats[source] = map[string]*domain.ProxyStat{}
 	}
+	store.sources.Store(newSourceIndex(p))
 	store.rebuildLocked(store.clock(), false)
 	return store
 }
@@ -213,6 +235,12 @@ func (s *Store) statsPool(source string) map[string]*domain.ProxyStat {
 
 // NormalizeSource maps an unknown source to the configured default.
 func (s *Store) NormalizeSource(source string) string {
+	if index := s.sources.Load(); index != nil {
+		if _, ok := index.known[source]; ok {
+			return source
+		}
+		return index.defaultSource
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, known := range s.p.PredefinedSources {
@@ -250,6 +278,16 @@ func (s *Store) RefreshPools(now float64) domain.Snapshot {
 	return s.rebuildLocked(now, false)
 }
 
+func (s *Store) usableLocked() int {
+	usable := len(s.active)
+	for _, proxy := range s.reserve {
+		if _, ok := s.active[proxy]; !ok {
+			usable++
+		}
+	}
+	return usable
+}
+
 func (s *Store) rebuildLocked(now float64, age bool) domain.Snapshot {
 	for _, source := range s.p.PredefinedSources {
 		pool := s.statsPool(source)
@@ -275,6 +313,7 @@ func (s *Store) rebuildLocked(now float64, age bool) domain.Snapshot {
 		Now:     now,
 	}
 	snapshot := s.builder(view)
+	snapshot.UsableProxies = s.usableLocked()
 	if snapshot.Pools == nil {
 		snapshot.Pools = map[string]domain.CandidateDraw{}
 	}
@@ -308,10 +347,11 @@ func (s *Store) publishPremiumLocked() {
 		return
 	}
 	snapshot := &domain.Snapshot{
-		Pools:   current.Pools,
-		Premium: append([]domain.PremiumEntry(nil), s.premium...),
-		Active:  current.Active,
-		Reserve: current.Reserve,
+		Pools:         current.Pools,
+		Premium:       append([]domain.PremiumEntry(nil), s.premium...),
+		Active:        current.Active,
+		Reserve:       current.Reserve,
+		UsableProxies: current.UsableProxies,
 	}
 	s.snapshot.Store(snapshot)
 }
@@ -397,12 +437,13 @@ func (s *Store) Handout(source string) *Handout {
 	if !ok || len(draw.Pool) == 0 {
 		return nil
 	}
-	s.rngMu.Lock()
-	proxy := s.draw(draw, s.rng)
-	s.rngMu.Unlock()
+	rng := s.randPool.Get().(*rand.Rand)
+	proxy := s.draw(draw, rng)
+	s.randPool.Put(rng)
 	if proxy == "" {
 		return nil
 	}
+	id := uuid.NewString()
 	s.mu.Lock()
 	stat := s.statsPool(source)[proxy]
 	if stat == nil {
@@ -410,7 +451,7 @@ func (s *Store) Handout(source string) *Handout {
 		stat = &value
 		s.statsPool(source)[proxy] = stat
 	}
-	id := s.markHandedOutLocked(source, proxy, stat, s.clock())
+	s.markHandedOutLocked(source, proxy, id, stat, s.clock())
 	s.mu.Unlock()
 	// Logging touches the disk; keep it outside the state lock.
 	if s.debug {
@@ -422,6 +463,7 @@ func (s *Store) Handout(source string) *Handout {
 // PremiumHandout draws uniformly from the served premium list.
 func (s *Store) PremiumHandout() *Handout {
 	now := s.clock()
+	id := uuid.NewString()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var candidates []domain.PremiumEntry
@@ -444,14 +486,14 @@ func (s *Store) PremiumHandout() *Handout {
 		// fully demoted premium pool returns 404 immediately.
 		return nil
 	}
-	s.rngMu.Lock()
-	choice := candidates[s.rng.Intn(len(candidates))]
-	s.rngMu.Unlock()
+	rng := s.randPool.Get().(*rand.Rand)
+	choice := candidates[rng.Intn(len(candidates))]
+	s.randPool.Put(rng)
 	stat := s.statsPool(choice.Source)[choice.Proxy]
 	if stat == nil {
 		return nil
 	}
-	id := s.markHandedOutLocked(choice.Source, choice.Proxy, stat, now)
+	s.markHandedOutLocked(choice.Source, choice.Proxy, id, stat, now)
 	return &Handout{Proxy: choice.Proxy, Source: choice.Source, HandoutID: id}
 }
 
@@ -491,15 +533,13 @@ func (s *Store) ApplyActiveDelta(successes, failures []string, now float64) doma
 	return s.rebuildLocked(now, false)
 }
 
-func (s *Store) markHandedOutLocked(source, proxy string, stat *domain.ProxyStat, now float64) string {
+func (s *Store) markHandedOutLocked(source, proxy, id string, stat *domain.ProxyStat, now float64) {
 	stat.HandoutCount++
 	stat.LastHandedOutTS = &now
 	s.pruneLeases(stat, now)
-	id := uuid.NewString()
 	lease := &domain.Lease{ID: id, Source: source, Proxy: proxy, Expires: now + s.p.InflightTimeout.Seconds()}
 	stat.Leases = append(stat.Leases, lease)
 	s.leases[id] = lease
-	return id
 }
 
 func nowSeconds() float64 {
@@ -564,6 +604,7 @@ func (s *Store) ApplyReload(p Params, reserve []string, now float64) domain.Snap
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.p = p
+	s.sources.Store(newSourceIndex(p))
 	if !p.Outage.Enabled {
 		s.guards = map[string]*guard{}
 	}

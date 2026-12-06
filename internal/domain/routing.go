@@ -62,10 +62,11 @@ type PremiumEntry struct {
 
 // Snapshot is the immutable routing state published through an atomic pointer.
 type Snapshot struct {
-	Pools   map[string]CandidateDraw
-	Premium []PremiumEntry
-	Active  map[string]struct{}
-	Reserve []string
+	Pools         map[string]CandidateDraw
+	Premium       []PremiumEntry
+	Active        map[string]struct{}
+	Reserve       []string
+	UsableProxies int
 }
 
 // GuardStatus is one source's outage-guard state.

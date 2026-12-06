@@ -69,29 +69,41 @@ type Metadata struct {
 // Validate checks every proxy concurrently, bounded by Workers.
 func (v *Validator) Validate(ctx context.Context, rows []domain.ValidationCandidate, onTargetFailure func(targetIndex int, kind string), onResult func(Result)) ([]Result, Metadata) {
 	results := make([]Result, len(rows))
-	semaphore := make(chan struct{}, v.cfg.Workers)
+	workers := v.cfg.Workers
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(rows) {
+		workers = len(rows)
+	}
+	jobs := make(chan int)
 	var wait sync.WaitGroup
-	for index, row := range rows {
+	for worker := 0; worker < workers; worker++ {
 		wait.Add(1)
-		go func(index int, row domain.ValidationCandidate) {
+		go func() {
 			defer wait.Done()
-			select {
-			case semaphore <- struct{}{}:
-				defer func() { <-semaphore }()
-			case <-ctx.Done():
-				return
-			}
-			results[index] = v.validateProxy(ctx, row)
-			if onResult != nil {
-				onResult(results[index])
-			}
-			for _, target := range results[index].TargetResults {
-				if target.Tested && !target.Success && onTargetFailure != nil {
-					onTargetFailure(target.Index, target.FailureKind)
+			for index := range jobs {
+				results[index] = v.validateProxy(ctx, rows[index])
+				if onResult != nil {
+					onResult(results[index])
+				}
+				for _, target := range results[index].TargetResults {
+					if target.Tested && !target.Success && onTargetFailure != nil {
+						onTargetFailure(target.Index, target.FailureKind)
+					}
 				}
 			}
-		}(index, row)
+		}()
 	}
+send:
+	for index := range rows {
+		select {
+		case jobs <- index:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(jobs)
 	wait.Wait()
 
 	successesByTarget := make([]int, len(v.cfg.Targets))

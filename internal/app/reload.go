@@ -165,6 +165,7 @@ func (m *App) Reload(ctx context.Context) (map[string]any, error) {
 	m.cfgMu.Lock()
 	m.cfg = next
 	m.cfgMu.Unlock()
+	m.refreshSettings(next)
 	m.setFetcher(fetcher.New(fetcherConfig(next.Fetcher)))
 	m.db.SetWritePolicy(next.Database.WriteMaxRetries, next.Database.WriteRetryBase, next.Database.QueryTimeout)
 
