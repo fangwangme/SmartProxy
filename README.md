@@ -35,7 +35,8 @@ Scores live in memory and are saved to a compact JSON backup (`scoring_version
 its recorded timestamp is at most 12 hours old; otherwise proxies start from
 the prior.
 
-Design rationale and scoring rules are in
+For a step-by-step walkthrough from `git clone` to production operations, see
+[docs/usage.md](docs/usage.md). Design rationale and scoring rules are in
 [docs/specs/proxy-quality-scoring.md](docs/specs/proxy-quality-scoring.md);
 runtime behavior, HTTP hardening, and the v3.3.8 compatibility matrix are in
 [docs/specs/service-runtime.md](docs/specs/service-runtime.md).
