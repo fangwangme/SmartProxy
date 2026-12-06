@@ -196,6 +196,9 @@ func (s *Scheduler) tick(ctx context.Context, now time.Time) {
 }
 
 func (s *Scheduler) launchLocked(task *Task) {
+	if task.removed {
+		return
+	}
 	task.running = true
 	s.wg.Add(1)
 	runCtx := s.runCtx

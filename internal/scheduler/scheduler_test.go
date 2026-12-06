@@ -127,6 +127,25 @@ func TestStopDoesNotLaunchAPendingFollowUp(t *testing.T) {
 	}
 }
 
+func TestLaunchAfterStopDoesNotRun(t *testing.T) {
+	s := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	started := make(chan struct{}, 1)
+	s.Add("job", time.Hour, time.Now().Add(time.Hour), func(context.Context) {
+		started <- struct{}{}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.Start(ctx)
+	s.Stop(time.Second)
+
+	s.Launch("job")
+	select {
+	case <-started:
+		t.Fatal("a launch after Stop started the task")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestPendingFollowUpHonoursSetNext(t *testing.T) {
 	s := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	var calls atomic.Int32
