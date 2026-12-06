@@ -207,7 +207,7 @@ asserted by test, not by review note.
 ### Per-source pool shape
 
 `candidate_pool_size`, `exploration_slots` and `softmax_temperature` are the
-three tunables that shape a pool, and each source may set its own in an
+three routing tunables that shape a pool, and each source may set its own in an
 optional `[source_pool.<source>]` section; a key the section leaves out, and
 every key of a source with no section, takes the `[source_pool]` value. A
 source's pool, its exploration share of handouts and its softmax draw all read
@@ -216,9 +216,19 @@ target that throttles each IP on the client side gets a wider pool here, while
 the wait itself stays in the client - the server never learns a per-IP reuse
 interval, so the rule lives in one place.
 
-No other key is per-source. The ranked tier lists, the premium pool and the
-scoring parameters describe the proxy population, not one target's appetite
-for it.
+`supports_socks` is the one per-source capability flag. It defaults to `true`;
+`false` removes every `socks4` and `socks5` proxy from that source's candidate
+pool, from both its ranked and exploration slots, and from its premium entries.
+The global active set and every other source keep those proxies: the flag
+describes what one target's clients can use, not the quality of the proxy
+population. The effective value follows the same inheritance rule as the shape
+keys, and `/reload-sources` applies a change without a restart.
+
+Apart from `supports_socks`, no key is per-source. The ranked tier lists and
+the scoring parameters describe the proxy population, not one target's
+appetite for it. The premium pool is global and draws one source per proxy; an
+entry is not eligible when the source it would be served under disallows socks
+and the proxy is a socks proxy.
 
 A cold pool is the same code path as a warm one. With nothing validated and
 nothing scored, the reserve fills every slot from whatever the fetchers have
@@ -583,13 +593,13 @@ by `doctor`. `config.toml` remains optional and git-ignored. TOML is the only
 runtime format; `smartproxy config migrate` converts a legacy INI file once.
 
 `[sources] predefined_sources` is the only place a source is declared. A
-`[source_pool.<source>]` section overrides that source's pool shape (4) and
-declares nothing: a section naming a source the list does not hold is a
-configuration error, not a new source, because a misspelt name would
-otherwise create an unused source with the wide pool while the intended one
-silently kept the default. An unknown key in such a section, or a value
-outside the bounds `[source_pool]` enforces for the same key, is the same
-error. Each fails config load: startup raises, and `/reload-sources` raises
+`[source_pool.<source>]` section overrides that source's pool shape (4), its
+`supports_socks` capability, and declares nothing: a section naming a source
+the list does not hold is a configuration error, not a new source, because a
+misspelt name would otherwise create an unused source with the wide pool while
+the intended one silently kept the default. An unknown key in such a section,
+or a value outside the bounds `[source_pool]` enforces for the same key, is the
+same error. Each fails config load: startup raises, and `/reload-sources` raises
 and keeps the running configuration. Override sections are per deployment and
 are not diffed by the drift check.
 

@@ -2,6 +2,7 @@ package routing
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/fangwangme/SmartProxy/internal/domain"
@@ -9,6 +10,67 @@ import (
 
 func proxyURL(index int) string {
 	return fmt.Sprintf("http://192.0.2.%d:9000", index+1)
+}
+
+func TestSupportsSocksFiltersPoolAndPremium(t *testing.T) {
+	httpProxy := "http://192.0.2.1:8080"
+	socks5Proxy := "socks5://192.0.2.2:1080"
+	socks4Proxy := "socks4://192.0.2.3:1080"
+	active := map[string]struct{}{
+		httpProxy:   {},
+		socks5Proxy: {},
+		socks4Proxy: {},
+	}
+	stats := map[string]*domain.ProxyStat{
+		httpProxy:   {Score: 9},
+		socks5Proxy: {Score: 10},
+		socks4Proxy: {Score: 8},
+	}
+	allowSocks := true
+	denySocks := false
+	shape := domain.Shape{
+		CandidatePoolSize:  10,
+		ExplorationSlots:   0,
+		SoftmaxTemperature: 14,
+		SelectionStrategy:  "uniform",
+		SupportsSocks:      &allowSocks,
+		Overrides: map[string]domain.Override{
+			"nosocks": {SupportsSocks: &denySocks},
+		},
+	}
+
+	denied := BuildPool("nosocks", stats, active, nil, nil, 5, shape)
+	if len(denied.Pool) != 1 || denied.Pool[0] != httpProxy {
+		t.Fatalf("nosocks pool = %v, want only %s", denied.Pool, httpProxy)
+	}
+	allowed := BuildPool("allow", stats, active, nil, nil, 5, shape)
+	if !slices.Contains(allowed.Pool, socks5Proxy) || !slices.Contains(allowed.Pool, socks4Proxy) {
+		t.Fatalf("allow pool = %v, want both socks proxies", allowed.Pool)
+	}
+
+	premiumStats := map[string]map[string]*domain.ProxyStat{
+		"nosocks": {
+			httpProxy:   {Score: 9, SuccessCount: 10},
+			socks5Proxy: {Score: 10, SuccessCount: 10},
+		},
+		"allow": {
+			socks5Proxy: {Score: 10, SuccessCount: 10},
+		},
+	}
+	premium := BuildPremiumList(premiumStats, active, 1, 5, 10, shape)
+	byProxy := map[string]string{}
+	for _, entry := range premium {
+		byProxy[entry.Proxy] = entry.Source
+	}
+	if byProxy[httpProxy] != "nosocks" {
+		t.Fatalf("premium http source = %q, want nosocks", byProxy[httpProxy])
+	}
+	if byProxy[socks5Proxy] != "allow" {
+		t.Fatalf("premium socks source = %q, want allow", byProxy[socks5Proxy])
+	}
+	if _, ok := byProxy[socks4Proxy]; ok {
+		t.Fatalf("premium = %v, want no socks4 entry", premium)
+	}
 }
 
 func TestSmallPoolKeepsProportionalExploration(t *testing.T) {
