@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -314,7 +315,10 @@ func (d *DB) CommitValidationBackoff(ctx context.Context, batchStart time.Time, 
 			  AND (next_validate_after IS NULL OR next_validate_after < $2)`,
 			ids, batchStart)
 	}
-	maxMinutes := int(maxBackoff.Minutes())
+	maxMinutes := int(math.Ceil(maxBackoff.Minutes()))
+	if maxMinutes < 1 {
+		maxMinutes = 1
+	}
 	err := d.exec(queryCtx, "commit_validation_backoff", `
 		UPDATE proxies SET
 		    consecutive_failures = consecutive_failures + 1,

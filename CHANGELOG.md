@@ -98,6 +98,8 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - **Empty premium pool**: `/get-premium-proxy` returns immediately instead of
   rebuilding every source's candidate pools while holding the state lock; the
   periodic/validation rebuild repopulates the premium list.
+- **Short backoff floor**: a `failed_backoff_max_hours` value below one minute
+  now still schedules one minute instead of truncating the cap to zero.
 
 ### Changed
 
