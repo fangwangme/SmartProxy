@@ -103,13 +103,22 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 		ready <- err == nil && buffer[0] == 1
 	}()
 	live := false
+	childExited := false
 	deadline := time.Now().Add(30 * time.Second)
+loop:
 	for time.Now().Before(deadline) {
 		if !processAlive(pid) || !ownedByBinary(pid) {
 			break
 		}
 		select {
 		case live = <-ready:
+			if !live {
+				// The child exited before binding its listener (bad config,
+				// occupied port, schema mismatch). Reap it and fail now
+				// instead of spinning on the zombie's PID for 30 seconds.
+				childExited = true
+				break loop
+			}
 		case <-time.After(200 * time.Millisecond):
 		}
 		if live {
@@ -117,10 +126,13 @@ func start(root string, opts options, restoreMode string, stdout, stderr io.Writ
 		}
 	}
 	if !live {
+		if childExited {
+			_ = command.Wait()
+		}
 		fmt.Fprintf(stderr, "Failed to start SmartProxy. Check log: %s\n", stderrPath)
 		// The child may have exited and its PID been reused before the health
 		// check gave up; only signal a process that is still this binary.
-		if processAlive(pid) && ownedByBinary(pid) {
+		if !childExited && processAlive(pid) && ownedByBinary(pid) {
 			terminateChild(pid)
 		}
 		_ = os.Remove(pidPath)

@@ -178,6 +178,17 @@ func (s ProxyStat) Clone() ProxyStat {
 	return copyStat
 }
 
+// CloneWithoutLeases copies the persisted fields only. Backups and restores
+// never carry leases, so they must not allocate a lease slice.
+func (s ProxyStat) CloneWithoutLeases() ProxyStat {
+	copyStat := s
+	copyStat.Leases = nil
+	if s.RecentResults != nil {
+		copyStat.RecentResults = append([]Result(nil), s.RecentResults...)
+	}
+	return copyStat
+}
+
 // Lease is one outstanding handout. Its id binds a feedback report to exactly
 // one handout; the queue on the stat is maintained in expiry order.
 type Lease struct {

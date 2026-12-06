@@ -39,3 +39,31 @@ password = %q
 		t.Fatalf("New error = %v, want a schema instruction", err)
 	}
 }
+
+func TestCheckSchemaIgnoresTablesInOtherSchemas(t *testing.T) {
+	db, pool, _ := testDatabase(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		DROP SCHEMA IF EXISTS schema_check_shadow CASCADE;
+		CREATE SCHEMA schema_check_shadow;
+		CREATE TABLE schema_check_shadow.proxies (
+			consecutive_failures INT,
+			next_validate_after TIMESTAMPTZ,
+			last_seen_at TIMESTAMPTZ
+		);
+		CREATE TABLE schema_check_shadow.proxy_source_fetch_state ();
+		CREATE TABLE schema_check_shadow.source_stats_by_minute ();
+		CREATE TABLE schema_check_shadow.feedback_flush_commits ();`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS schema_check_shadow CASCADE`)
+	})
+	ok, err := db.CheckSchema(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Fatal("CheckSchema counted tables from another schema")
+	}
+}

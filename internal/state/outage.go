@@ -19,7 +19,7 @@ func (s *Store) guardFor(source string) *guard {
 
 // observeOutageLocked feeds one scored observation to the source's guard and
 // reports whether reputation mutations must be paused.
-func (s *Store) observeOutageLocked(source, proxy string, success bool, now float64) bool {
+func (s *Store) observeOutageLocked(source, proxy string, success bool) bool {
 	if !s.p.Outage.Enabled {
 		return false
 	}
@@ -72,7 +72,7 @@ func (s *Store) observeOutageLocked(source, proxy string, success bool, now floa
 
 	guard.observations = nil
 	if broadFailure {
-		rolledBack := s.rollbackLocked(guard, now)
+		rolledBack := s.rollbackLocked(guard, source)
 		s.syncPremiumAfterRollbackLocked(guard)
 		guard.active = true
 		guard.pausedUpdates += int64(len(window))
@@ -127,7 +127,7 @@ func distinctProxies(window []observation) int {
 	return len(seen)
 }
 
-func (s *Store) rollbackLocked(guard *guard, now float64) int {
+func (s *Store) rollbackLocked(guard *guard, source string) int {
 	keys := make([]statKey, 0, len(guard.journal))
 	for key := range guard.journal {
 		keys = append(keys, key)
@@ -147,15 +147,8 @@ func (s *Store) rollbackLocked(guard *guard, now float64) int {
 		applyStatSnapshot(stat, guard.journal[key])
 		rolledBack++
 	}
-	s.logger.Info("outage rollback applied", "source", keysSource(keys), "stats", rolledBack)
+	s.logger.Info("outage rollback applied", "source", source, "stats", rolledBack)
 	return rolledBack
-}
-
-func keysSource(keys []statKey) string {
-	if len(keys) == 0 {
-		return ""
-	}
-	return keys[0].source
 }
 
 // syncPremiumAfterRollbackLocked restores the entries demoted during the

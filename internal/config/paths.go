@@ -42,7 +42,3 @@ func NoRestorePath(path string) string {
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	return filepath.Join(filepath.Dir(path), base+".no-restore"+ext)
 }
-
-// IsTestVersion reports whether this checkout is a git worktree. That is the
-// marker docs/specs/service-runtime.md section 12 defines, and it needs no
-// config key.

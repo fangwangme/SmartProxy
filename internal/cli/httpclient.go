@@ -9,7 +9,9 @@ import (
 )
 
 func httpGetJSON(port int, path string, timeout time.Duration) (map[string]any, error) {
-	client := &http.Client{Timeout: timeout}
+	// Loopback management calls must never be routed through HTTP_PROXY;
+	// http.DefaultTransport would use ProxyFromEnvironment.
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: timeout}
 	response, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, path))
 	if err != nil {
 		return nil, err

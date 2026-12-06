@@ -134,7 +134,7 @@ func (s *Store) ProcessFeedback(source, proxy string, status int, latency *float
 		}
 	}
 
-	paused := s.observeOutageLocked(source, proxy, success, now)
+	paused := s.observeOutageLocked(source, proxy, success)
 	targets := candidates
 	if paused {
 		targets = nil
@@ -275,6 +275,9 @@ func (s *Store) pruneLeases(stat *domain.ProxyStat, now float64) {
 		index++
 	}
 	if index > 0 {
+		for position := 0; position < index; position++ {
+			stat.Leases[position] = nil
+		}
 		stat.Leases = stat.Leases[index:]
 	}
 }
@@ -308,18 +311,43 @@ func (s *Store) isDuplicateLocked(id string, now float64) bool {
 	return true
 }
 
+func (s *Store) ensureDedupRingLocked(limit int) {
+	if len(s.dedupRing) == limit {
+		return
+	}
+	ring := make([]string, limit)
+	count := s.dedupCount
+	if count > limit {
+		for index := 0; index < count-limit; index++ {
+			oldest := s.dedupRing[(s.dedupHead+index)%len(s.dedupRing)]
+			delete(s.dedup, oldest)
+		}
+		s.dedupHead = (s.dedupHead + count - limit) % len(s.dedupRing)
+		count = limit
+	}
+	for index := 0; index < count; index++ {
+		ring[index] = s.dedupRing[(s.dedupHead+index)%len(s.dedupRing)]
+	}
+	s.dedupRing = ring
+	s.dedupHead = 0
+	s.dedupCount = count
+}
+
 func (s *Store) addDedupLocked(id string, now float64) {
 	ttl := s.p.DedupTTL.Seconds()
 	limit := s.p.DedupCap
 	if limit < 1 {
 		limit = 1
 	}
+	s.ensureDedupRingLocked(limit)
 	// Bound the ring, not just the map: an id deleted by TTL still sits in
 	// the ring until its turn comes, so counting only the map let the ring
 	// grow without limit over a long uptime.
-	for len(s.dedupRing) >= limit {
-		oldest := s.dedupRing[0]
-		s.dedupRing = s.dedupRing[1:]
+	for s.dedupCount >= limit {
+		oldest := s.dedupRing[s.dedupHead]
+		s.dedupRing[s.dedupHead] = ""
+		s.dedupHead = (s.dedupHead + 1) % limit
+		s.dedupCount--
 		closedAt, ok := s.dedup[oldest]
 		if !ok {
 			continue
@@ -329,8 +357,10 @@ func (s *Store) addDedupLocked(id string, now float64) {
 		}
 		delete(s.dedup, oldest)
 	}
+	index := (s.dedupHead + s.dedupCount) % limit
+	s.dedupRing[index] = id
+	s.dedupCount++
 	s.dedup[id] = now
-	s.dedupRing = append(s.dedupRing, id)
 }
 
 func (s *Store) guardActiveLocked(source string) bool {

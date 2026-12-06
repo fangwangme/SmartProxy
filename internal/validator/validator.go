@@ -341,7 +341,7 @@ func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddress, targetAdd
 		}
 	}()
 	defer close(stop)
-	request := []byte{4, 1, 0, 0, 0, 0, 0, 0, 0}
+	request := []byte{4, 1, 0, 0, 0, 0, 0, 0}
 	binary.BigEndian.PutUint16(request[2:4], uint16(port))
 	ip := net.ParseIP(host)
 	hostname := ""
@@ -398,10 +398,14 @@ func (d deadlineDialer) DialContext(ctx context.Context, network, address string
 
 func setHandshakeDeadline(ctx context.Context, conn net.Conn, timeout time.Duration) {
 	deadline, ok := ctx.Deadline()
-	if !ok && timeout > 0 {
-		deadline = time.Now().Add(timeout)
+	if timeout > 0 {
+		handshake := time.Now().Add(timeout)
+		if !ok || handshake.Before(deadline) {
+			deadline = handshake
+			ok = true
+		}
 	}
-	if !deadline.IsZero() {
+	if ok && !deadline.IsZero() {
 		_ = conn.SetDeadline(deadline)
 	}
 }

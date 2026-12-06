@@ -84,9 +84,12 @@ func testBuilder(view state.View) domain.Snapshot {
 	pools := make(map[string]domain.CandidateDraw, len(view.Params.PredefinedSources))
 	for _, source := range view.Params.PredefinedSources {
 		stats := view.Stats[source]
-		topTier := routing.TopTier(stats, view.Active, view.Params.Baseline, view.Params.MaxPoolSize, view.Params.TopTierSize)
+		var topTier map[string]struct{}
+		if view.Params.Shape.SelectionStrategy == "tiered" {
+			topTier = routing.TopTier(stats, view.Active, view.Params.Baseline, view.Params.MaxPoolSize, view.Params.TopTierSize)
+		}
 		pools[source] = routing.BuildPool(source, stats, view.Active, view.Reserve, topTier,
-			view.Params.Baseline, view.Params.Shape, view.Now)
+			view.Params.Baseline, view.Params.Shape)
 	}
 	active := make(map[string]struct{}, len(view.Active))
 	for proxy := range view.Active {

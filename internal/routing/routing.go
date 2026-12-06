@@ -55,7 +55,6 @@ func BuildPool(
 	topTier map[string]struct{},
 	baseline float64,
 	shape domain.Shape,
-	now float64,
 ) domain.CandidateDraw {
 	position := make(map[string]int, len(active)+len(reserve))
 	for proxy := range active {
@@ -264,7 +263,8 @@ func BuildPremiumList(stats map[string]map[string]*domain.ProxyStat, active map[
 			if !domain.PremiumGrade(stat, minUsage, baseline) {
 				continue
 			}
-			if current, ok := best[proxy]; !ok || stat.Score > current.Score {
+			current, ok := best[proxy]
+			if !ok || stat.Score > current.Score || (stat.Score == current.Score && source < current.Source) {
 				best[proxy] = domain.PremiumEntry{Proxy: proxy, Source: source, Score: stat.Score}
 			}
 		}

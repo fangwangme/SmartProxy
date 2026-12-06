@@ -77,7 +77,7 @@ func (m *App) Flush(ctx context.Context, includeCurrent bool) bool {
 			m.logger.Error("feedback aggregate flush failed; snapshot remains queued", "error", err)
 			return false
 		}
-		m.store.CommitFlush(records, float64(time.Now().UnixNano())/float64(time.Second))
+		m.store.CommitFlush(records)
 		m.markFlushSuccess(float64(time.Now().UnixNano()) / float64(time.Second))
 		m.logger.Info("feedback aggregates flushed", "records", len(records), "flush_id", flushID,
 			"duration_s", time.Since(started).Seconds())

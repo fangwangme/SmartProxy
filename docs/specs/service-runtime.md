@@ -98,9 +98,10 @@ constant-time. A report without `handout_id` behaves exactly as in v3.3.8.
   list as served, and the active/reserve view are published together as one
   immutable snapshot through an atomic pointer. A handout reads one snapshot,
   then takes the lock only to record the lease.
-- Counters are atomic. Diagnostic maps written by background work (validation
-  target failures, the dashboard source list, fetch job state) have a single
-  owner or their own lock; none is read and written unsynchronized.
+- Counters are updated under the state lock. Diagnostic maps written by
+  background work (validation target failures, the dashboard source list,
+  fetch job state) have a single owner or their own lock; none is read and
+  written unsynchronized.
 - The set of `(source, status)` pairs remembered for the "unscored status"
   warning is bounded (256 entries); beyond it occurrences are only counted.
 
@@ -183,7 +184,9 @@ The service writes a daily file `<log_dir>/<base>_YYYY-MM-DD.log`, compresses
 completed files to `.gz`, and keeps `log_retention_days` daily files (default
 3, including today). Older `.log` / `.log.gz` files are deleted at startup and
 at the midnight rollover; a service restarted every day also compresses the
-previous files it did not roll over itself. When started in the background,
+previous files it did not roll over itself. Rollover cleanup and compression
+run on a background worker, so a large previous file does not block logging;
+shutdown waits for that worker. When started in the background,
 anything the runtime writes outside the logger - panics, fatal runtime errors -
 goes to `<log_dir>/smartproxy.stderr.log`. That file rotates to a single `.1`
 backup at 10 MiB and is not part of the daily retention; `status` and `doctor`
@@ -216,7 +219,7 @@ detaches.
 | Command | Behaviour |
 | --- | --- |
 | `serve` | foreground |
-| `start` | detach, write the PID file (refusing to replace a live foreign PID), wait for `/live`, report |
+| `start` | detach, write the PID file (refusing to replace a live foreign PID), wait for the child's readiness pipe after it binds the listener, report |
 | `stop` | verify the PID belongs to this binary, `SIGTERM`, wait `shutdown_deadline_seconds + 2`, re-verify, then `SIGKILL`; no separate backup request |
 | `restart` | `stop`, aborting with its exit code if it fails, then `start` |
 | `status` | PID, uptime, URL, log and stderr paths, `/health` summary |

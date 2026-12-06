@@ -4,6 +4,7 @@ import (
 	"strings"
 )
 
+// Drift describes the differences between a live config and the example.
 type Drift struct {
 	Missing []string
 	Unknown []string
@@ -36,7 +37,11 @@ func (c *Config) CheckDrift(examplePath string) Drift {
 		}
 	}
 	for _, section := range c.Raw.Sections {
-		if isUserDefined(section) || !example.HasSection(section) {
+		if isUserDefined(section) {
+			continue
+		}
+		if !example.HasSection(section) {
+			drift.Unknown = append(drift.Unknown, "["+section+"] (entire section)")
 			continue
 		}
 		for _, key := range c.Raw.Options(section) {

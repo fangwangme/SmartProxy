@@ -172,13 +172,13 @@ func (s *Scheduler) Start(ctx context.Context) {
 			case <-s.stop:
 				return
 			case now := <-ticker.C:
-				s.tick(ctx, now)
+				s.tick(now)
 			}
 		}
 	}()
 }
 
-func (s *Scheduler) tick(ctx context.Context, now time.Time) {
+func (s *Scheduler) tick(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, task := range s.tasks {

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -96,6 +97,29 @@ func TestCandidatePoolSizeMustBePositive(t *testing.T) {
 	}
 	if _, err := Load(path, repoRoot(t)); err == nil {
 		t.Fatal("expected candidate_pool_size = 0 to fail")
+	}
+}
+
+func TestDriftReportsAWholeUnknownSection(t *testing.T) {
+	dir := t.TempDir()
+	example := filepath.Join(dir, "config.example.toml")
+	if err := os.WriteFile(example, []byte("[server]\nport = 6942\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(live, []byte("[servre]\nport = 6942\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(live, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drift := cfg.CheckDrift(example)
+	if !slices.Contains(drift.Unknown, "[servre] (entire section)") {
+		t.Fatalf("unknown = %v, want the misspelled section", drift.Unknown)
+	}
+	if !slices.Contains(drift.Missing, "[server] (entire section)") {
+		t.Fatalf("missing = %v, want the absent server section", drift.Missing)
 	}
 }
 

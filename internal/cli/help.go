@@ -15,7 +15,7 @@ Usage:
 
 Commands:
   serve     Run in the foreground
-  start     Detach, write the PID file, wait for /live
+  start     Detach, write the PID file, wait for the child to bind its listener
   stop      SIGTERM, wait for shutdown_deadline_seconds + 2, then SIGKILL
   restart   stop, then start
   status    PID, uptime, URL, log paths and /health summary

@@ -44,7 +44,7 @@ func (s *Store) PrepareFlush(includeCurrent bool, now float64) (string, []Minute
 // CommitFlush acknowledges a committed flush. Feedback that arrived while the
 // transaction was in flight is subtracted from the committed snapshot, not
 // deleted, so it remains queued exactly once.
-func (s *Store) CommitFlush(records []MinuteRecord, now float64) {
+func (s *Store) CommitFlush(records []MinuteRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, record := range records {

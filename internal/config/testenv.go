@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// IsTestVersion reports whether this checkout is a git worktree. That is the
+// marker docs/specs/service-runtime.md section 12 defines, and it needs no
+// config key.
 func IsTestVersion(root string) bool {
 	info, err := os.Lstat(filepath.Join(root, ".git"))
 	return err == nil && info.Mode().IsRegular()
@@ -124,5 +127,3 @@ func normalizedHost(host string) string {
 	}
 	return host
 }
-
-// Drift describes the differences between a live config and the example.

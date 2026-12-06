@@ -33,6 +33,11 @@ type Sink struct {
 	retentionDays int
 	day           string
 	file          *os.File
+	closed        bool
+
+	maintenance chan struct{}
+	done        chan struct{}
+	worker      sync.WaitGroup
 }
 
 // New opens the daily log and returns a logger. The caller closes the sink.
@@ -47,7 +52,8 @@ func newAt(dir, base string, retentionDays int, debug bool, stderrTTY bool, now 
 	if retentionDays < 1 {
 		retentionDays = DefaultRetentionDays
 	}
-	sink := &Sink{dir: dir, base: base, retentionDays: retentionDays}
+	sink := &Sink{dir: dir, base: base, retentionDays: retentionDays,
+		maintenance: make(chan struct{}, 1), done: make(chan struct{})}
 	if err := sink.open(now); err != nil {
 		return nil, nil, err
 	}
@@ -55,6 +61,8 @@ func newAt(dir, base string, retentionDays int, debug bool, stderrTTY bool, now 
 	// compress the files it missed before deleting anything outside retention.
 	sink.removeOld(now)
 	sink.compressPast(now)
+	sink.worker.Add(1)
+	go sink.maintain()
 	level := slog.LevelInfo
 	if debug {
 		level = slog.LevelDebug
@@ -115,27 +123,65 @@ func (s *Sink) open(now time.Time) error {
 func (s *Sink) Write(data []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return 0, os.ErrClosed
+	}
 	now := time.Now()
+	rolled := false
 	if s.file == nil || now.Format("2006-01-02") != s.day {
 		if err := s.open(now); err != nil {
 			return 0, err
 		}
-		s.removeOld(now)
-		s.compressPast(now)
+		rolled = true
 	}
-	return s.file.Write(data)
+	written, err := s.file.Write(data)
+	if rolled {
+		// Compressing yesterday's file can take seconds; never hold the log
+		// mutex (and every other writer) for it. The worker runs one job at a
+		// time and Close waits for it.
+		select {
+		case s.maintenance <- struct{}{}:
+		default:
+		}
+	}
+	return written, err
 }
 
-// Close flushes the current file.
+func (s *Sink) maintain() {
+	defer s.worker.Done()
+	for {
+		select {
+		case <-s.maintenance:
+			now := time.Now()
+			s.removeOld(now)
+			s.compressPast(now)
+		case <-s.done:
+			return
+		}
+	}
+}
+
+// Close flushes the current file and waits for any queued maintenance.
 func (s *Sink) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.closed {
+		s.mu.Unlock()
+		s.worker.Wait()
+		return nil
+	}
+	s.closed = true
 	if s.file == nil {
+		close(s.done)
+		s.mu.Unlock()
+		s.worker.Wait()
 		return nil
 	}
 	err := s.file.Sync()
 	closeErr := s.file.Close()
 	s.file = nil
+	close(s.done)
+	s.mu.Unlock()
+	s.worker.Wait()
 	if err != nil {
 		return err
 	}

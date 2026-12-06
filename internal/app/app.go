@@ -33,8 +33,9 @@ type App struct {
 	restoreMode string
 	logger      *slog.Logger
 
-	cfgMu sync.RWMutex
-	cfg   *config.Config
+	cfgMu    sync.RWMutex
+	cfg      *config.Config
+	reloadMu sync.Mutex
 
 	store     *state.Store
 	db        *storage.DB

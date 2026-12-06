@@ -124,9 +124,11 @@ type Store struct {
 	premium        []domain.PremiumEntry
 	premiumByProxy map[string]string
 
-	leases    map[string]*domain.Lease
-	dedup     map[string]float64
-	dedupRing []string
+	leases     map[string]*domain.Lease
+	dedup      map[string]float64
+	dedupRing  []string
+	dedupHead  int
+	dedupCount int
 
 	snapshot atomic.Pointer[domain.Snapshot]
 	clock    func() float64

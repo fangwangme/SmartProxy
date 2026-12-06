@@ -67,15 +67,20 @@ func (m *App) runValidation(ctx context.Context) {
 
 	failureIDs := make([]int64, 0, len(results))
 	completed := 0
+	successes := 0
+	failures := 0
 	for _, result := range results {
 		if result.ID == 0 {
 			continue
 		}
 		completed++
-		if !result.Success {
-			if _, recorded := commitState.recordedFailures[result.ID]; recorded {
-				failureIDs = append(failureIDs, result.ID)
-			}
+		if result.Success {
+			successes++
+			continue
+		}
+		failures++
+		if _, recorded := commitState.recordedFailures[result.ID]; recorded {
+			failureIDs = append(failureIDs, result.ID)
 		}
 	}
 	if err := commitValidationSchedules(context.Background(), m.db, cfg, batchStart, failureIDs, metadata.QuorumHealthy); err != nil {
@@ -91,7 +96,7 @@ func (m *App) runValidation(ctx context.Context) {
 
 	passRate := 0.0
 	if completed > 0 {
-		passRate = float64(completed-len(failureIDs)) / float64(completed) * 100
+		passRate = float64(successes) / float64(completed) * 100
 	}
 	failureKinds := map[int]map[string]int{}
 	for _, result := range results {
@@ -116,7 +121,7 @@ func (m *App) runValidation(ctx context.Context) {
 	}
 	m.logger.Info("validation batch finished",
 		"completed", completed, "planned", len(rows),
-		"success", completed-len(failureIDs), "failure", len(failureIDs),
+		"success", successes, "failure", failures,
 		"pass_rate_percent", passRate,
 		"quorum_healthy", metadata.QuorumHealthy,
 		"duration_s", time.Since(started).Seconds())

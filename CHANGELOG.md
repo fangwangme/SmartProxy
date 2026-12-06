@@ -71,6 +71,17 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
   in the dropped metrics.
 - The dashboard chart keys its X axis by absolute timestamp, so the DST
   fall-back hour's repeated local label stays distinct.
+- SOCKS4/SOCKS4a CONNECT requests carry exactly one empty user-id terminator;
+  the previous extra NUL broke every SOCKS4 validation. SOCKS4/SOCKS5
+  handshakes also honour the shorter connect timeout.
+- `smartproxy start` fails as soon as the child exits before binding its
+  listener, instead of spinning for 30 seconds on the zombie PID.
+- The startup schema check only counts tables and columns in
+  `current_schema()`, so a same-named table in another schema cannot block
+  startup.
+- Validation batch logs report actual success/failure counts when a chunk
+  commit fails; premium source selection is deterministic on score ties; an
+  outage rollback log names the reporting source.
 - Backups are point-in-time across all sources, compact, written every five
   minutes, and readable by v3.3.8 in both directions.
 - CORS headers are sent only on `/api/*` for configured origins; browser
@@ -124,10 +135,21 @@ This change closes [Issue #36](https://github.com/fangwangme/SmartProxy/issues/3
 - `config/database_setup.sql` is now idempotent and incremental: it gains
   `consecutive_failures`, `next_validate_after` and `last_seen_at` plus queue
   indexes, and applies them to an existing v3.3.8 database in place without
-  losing rows.
+  losing rows. The failed-proxy queue also gains an index matching its
+  `ORDER BY`, so a `LIMIT` scan does not sort every due row.
 - `[server] production_threads` and `background_workers` are accepted with
   deprecation warnings and ignored; `[source_pool]
   weighted_selection_enabled` is deprecated in favour of `selection_strategy`.
+- Reload requests are serialized; two concurrent `/reload-sources` calls cannot
+  interleave config, store and scheduler swaps.
+- Log rollover cleanup and compression run on a background worker, and shutdown
+  waits for it; the HTTP server now sets a request read timeout.
+- The dedup memory is a fixed-size ring, lease pruning clears removed pointers,
+  backups no longer copy lease slices, and the reporting tier is computed only
+  for `selection_strategy = "tiered"`.
+- `doctor` and the drift check report a misspelled top-level config section
+  instead of silently ignoring it; the CLI's loopback health request never uses
+  `HTTP_PROXY`.
 
 ## 3.3.8 — 2026-10-22 — PR #35: Reload command in start_proxy.sh and documentation synchronization
 

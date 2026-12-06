@@ -91,7 +91,7 @@ func (d *DB) Close() {
 
 // Ping checks the database with the configured query timeout.
 func (d *DB) Ping(ctx context.Context) error {
-	queryCtx, cancel := d.withTimeout(ctx)
+	queryCtx, cancel := d.query(ctx)
 	defer cancel()
 	return d.pool.Ping(queryCtx)
 }
@@ -101,13 +101,6 @@ func (d *DB) SetWritePolicy(maxRetries int, retryBase, queryTimeout time.Duratio
 	d.maxRetries.Store(int64(maxRetries))
 	d.retryBase.Store(int64(retryBase))
 	d.queryTimeout.Store(int64(queryTimeout))
-}
-
-func (d *DB) withTimeout(parent context.Context) (context.Context, context.CancelFunc) {
-	if _, ok := parent.Deadline(); ok {
-		return context.WithCancel(parent)
-	}
-	return context.WithTimeout(parent, time.Duration(d.queryTimeout.Load()))
 }
 
 func (d *DB) query(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -174,7 +167,8 @@ func (d *DB) CheckSchema(ctx context.Context) (bool, error) {
 	var columns int
 	err := d.pool.QueryRow(queryCtx, `
 		SELECT COUNT(*) FROM information_schema.columns
-		WHERE table_name = 'proxies'
+		WHERE table_schema = current_schema()
+		  AND table_name = 'proxies'
 		  AND column_name IN ('consecutive_failures', 'next_validate_after', 'last_seen_at')`).Scan(&columns)
 	if err != nil {
 		return false, err
@@ -182,7 +176,8 @@ func (d *DB) CheckSchema(ctx context.Context) (bool, error) {
 	var tables int
 	err = d.pool.QueryRow(queryCtx, `
 		SELECT COUNT(*) FROM information_schema.tables
-		WHERE table_name IN ('proxies', 'proxy_source_fetch_state', 'source_stats_by_minute', 'feedback_flush_commits')`).Scan(&tables)
+		WHERE table_schema = current_schema()
+		  AND table_name IN ('proxies', 'proxy_source_fetch_state', 'source_stats_by_minute', 'feedback_flush_commits')`).Scan(&tables)
 	if err != nil {
 		return false, err
 	}

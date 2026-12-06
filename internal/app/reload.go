@@ -22,6 +22,10 @@ var restartRequired = []string{
 // Reload re-reads the config, validates it, queries the database and then
 // publishes configuration, sources, reserve and pools in one swap.
 func (m *App) Reload(ctx context.Context) (map[string]any, error) {
+	// Two HTTP reloads must not interleave their config, store and scheduler
+	// swaps. Status and backup gates are per-operation; reload needs one too.
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
 	started := time.Now()
 	old := m.Config()
 	next, err := config.Load(m.configPath, m.root)

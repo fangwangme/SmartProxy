@@ -14,7 +14,7 @@ func (s *Store) CopyForBackup() map[string]map[string]domain.ProxyStat {
 	for source, pool := range s.stats {
 		copied := make(map[string]domain.ProxyStat, len(pool))
 		for proxy, stat := range pool {
-			copied[proxy] = stat.Clone()
+			copied[proxy] = stat.CloneWithoutLeases()
 		}
 		snapshot[source] = copied
 	}
@@ -31,15 +31,11 @@ func (s *Store) CopyForBackup() map[string]map[string]domain.ProxyStat {
 			if !ok {
 				continue
 			}
-			applySnapshotValue(&stat, committed)
+			applyStatSnapshot(&stat, committed)
 			pool[key.proxy] = stat
 		}
 	}
 	return snapshot
-}
-
-func applySnapshotValue(stat *domain.ProxyStat, snapshot statSnapshot) {
-	applyStatSnapshot(stat, snapshot)
 }
 
 // Restore replaces the stats of every source present in the snapshot. The
@@ -50,8 +46,7 @@ func (s *Store) Restore(stats map[string]map[string]domain.ProxyStat) {
 	for source, restored := range stats {
 		pool := make(map[string]*domain.ProxyStat, len(restored))
 		for proxy, stat := range restored {
-			copied := stat.Clone()
-			copied.Leases = nil
+			copied := stat.CloneWithoutLeases()
 			pool[proxy] = &copied
 		}
 		s.stats[source] = pool
@@ -61,5 +56,7 @@ func (s *Store) Restore(stats map[string]map[string]domain.ProxyStat) {
 	s.leases = map[string]*domain.Lease{}
 	s.dedup = map[string]float64{}
 	s.dedupRing = nil
+	s.dedupHead = 0
+	s.dedupCount = 0
 	s.guards = map[string]*guard{}
 }

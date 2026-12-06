@@ -77,6 +77,11 @@ CREATE INDEX IF NOT EXISTS idx_proxies_revalidate_queue ON proxies (last_validat
 -- Failed queue: due backoff first, then most recently seen, then stalest check.
 CREATE INDEX IF NOT EXISTS idx_proxies_failed_queue ON proxies (next_validate_after NULLS FIRST, last_seen_at DESC NULLS LAST, last_validated_at, id)
     WHERE NOT is_active AND last_validated_at IS NOT NULL;
+-- Order-matching failed-queue index: the eligible query sorts by sighting and
+-- staleness, so this lets it read only the LIMIT rows instead of sorting every
+-- due failure.
+CREATE INDEX IF NOT EXISTS idx_proxies_failed_queue_order ON proxies (last_seen_at DESC NULLS LAST, last_validated_at, id)
+    WHERE NOT is_active AND last_validated_at IS NOT NULL;
 -- Serves the reserve page: the non-active rows the router falls back on
 -- when nothing has been validated yet, never-validated ones first.
 CREATE INDEX IF NOT EXISTS idx_proxies_reserve_pool ON proxies (is_active, last_validated_at ASC NULLS FIRST, id);
